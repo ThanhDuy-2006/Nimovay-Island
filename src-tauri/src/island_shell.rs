@@ -39,9 +39,9 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumChildWindows, EnumWindows, FindWindowW, FlashWindow, GetAncestor,
     GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowLongW,
-    GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-    IsWindow, IsWindowVisible, IsZoomed, PostMessageW, SetForegroundWindow, SetWindowPos,
-    ShowWindow, ShowWindowAsync, EVENT_OBJECT_SHOW, GA_ROOTOWNER, GWL_EXSTYLE, GW_OWNER, HWND_TOP,
+    GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow,
+    IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW, SetForegroundWindow, SetWindowPos,
+    ShowWindowAsync, EVENT_OBJECT_SHOW, GA_ROOTOWNER, GWL_EXSTYLE, GW_OWNER, HWND_TOP,
     SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_MAXIMIZE,
     SW_MINIMIZE, SW_RESTORE, SW_SHOW, WINDOWPLACEMENT, WINEVENT_OUTOFCONTEXT, WM_CLOSE,
@@ -362,10 +362,18 @@ pub fn list_open_windows(own_pid: u32) -> Vec<OpenWindow> {
 // ============================================================
 // 2. LIVE WINDOW THUMBNAIL SNAPSHOT + WINDOW CONTROL
 // ============================================================
+fn should_attach_thread_input(me: u32, other: u32, fg_hung: bool, target_hung: bool) -> bool {
+    other != 0 && other != me && !fg_hung && !target_hung
+}
+
 pub fn capture_window_thumb_b64(hwnd_val: isize, max_w: u32) -> Option<String> {
     let h = HWND(hwnd_val as *mut _);
     unsafe {
-        if !IsWindow(Some(h)).as_bool() || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+        if !IsWindow(Some(h)).as_bool()
+            || !IsWindowVisible(h).as_bool()
+            || IsIconic(h).as_bool()
+            || IsHungAppWindow(h).as_bool()
+        {
             return None;
         }
         let mut wr = RECT::default();
@@ -455,19 +463,24 @@ pub fn activate_window(hwnd_val: isize, toggle_minimize: bool) -> bool {
         let fg = GetForegroundWindow();
         let is_front = fg == hwnd || GetAncestor(fg, GA_ROOTOWNER) == hwnd;
         if toggle_minimize && is_front && IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+            let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
             return true;
         }
         if !IsWindowVisible(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = ShowWindowAsync(hwnd, SW_SHOW);
         }
         if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
         }
+        let target_hung = IsHungAppWindow(hwnd).as_bool();
+        let fg_hung = !fg.0.is_null() && IsHungAppWindow(fg).as_bool();
         let me = GetCurrentThreadId();
         let other = GetWindowThreadProcessId(fg, None);
-        let attached = other != 0 && other != me && AttachThreadInput(me, other, true).as_bool();
-        let _ = BringWindowToTop(hwnd);
+        let attached = should_attach_thread_input(me, other, fg_hung, target_hung)
+            && AttachThreadInput(me, other, true).as_bool();
+        if !target_hung {
+            let _ = BringWindowToTop(hwnd);
+        }
         let ok = SetForegroundWindow(hwnd).as_bool();
         if attached {
             let _ = AttachThreadInput(me, other, false);
@@ -521,7 +534,7 @@ pub fn close_window(hwnd_val: isize) {
 pub fn minimize_window(hwnd_val: isize) {
     if let Some(hwnd) = validate_external_window_target(hwnd_val) {
         unsafe {
-            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+            let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
         }
     }
 }
@@ -1188,7 +1201,7 @@ pub fn recover_leftover_scene(data_dir: &Path) {
 fn park_hwnd(hwnd_val: isize) -> Option<ParkedWin> {
     let w = HWND(hwnd_val as *mut _);
     unsafe {
-        if !IsWindow(Some(w)).as_bool() || IsIconic(w).as_bool() {
+        if !IsWindow(Some(w)).as_bool() || IsIconic(w).as_bool() || IsHungAppWindow(w).as_bool() {
             return None;
         }
         let mut wp = WINDOWPLACEMENT {
@@ -1211,7 +1224,7 @@ fn park_hwnd(hwnd_val: isize) -> Option<ParkedWin> {
         let pw = (cur.right - cur.left).max(200);
         let ph = (cur.bottom - cur.top).max(120);
         if maximized {
-            let _ = ShowWindow(w, SW_RESTORE);
+            let _ = ShowWindowAsync(w, SW_RESTORE);
         }
         let _ = SetWindowPos(
             w,
@@ -1220,7 +1233,7 @@ fn park_hwnd(hwnd_val: isize) -> Option<ParkedWin> {
             PARK_SLIVER - ph,
             pw,
             ph,
-            SWP_NOACTIVATE | SWP_NOZORDER,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS,
         );
         Some(ParkedWin {
             hwnd: hwnd_val,
@@ -2765,6 +2778,15 @@ mod tests {
         assert_eq!(parse_tb_marker("2 0 1032"), Some((2, Some((0, 1032)))));
         assert_eq!(parse_tb_marker("0"), Some((0, None)));
         assert_eq!(parse_tb_marker("invalid"), None);
+    }
+
+    #[test]
+    fn attach_thread_input_skips_hung_or_same_thread() {
+        assert!(should_attach_thread_input(100, 200, false, false));
+        assert!(!should_attach_thread_input(100, 100, false, false));
+        assert!(!should_attach_thread_input(100, 0, false, false));
+        assert!(!should_attach_thread_input(100, 200, true, false));
+        assert!(!should_attach_thread_input(100, 200, false, true));
     }
 
     #[test]

@@ -14,6 +14,7 @@ dist-ssr
 
 # Editor directories and files
 .vscode/*
+!.vscode/extensions.json
 .idea
 .DS_Store
 *.suo
@@ -23,8 +24,6 @@ dist-ssr
 *.sw?
 
 # Root runtime dumps & local binaries
-Nimovay*.exe
-Nimovay*.zip
 Island*.exe
 Island*.zip
 settings.txt
@@ -54,6 +53,14 @@ dist-public/
 *.bak
 *.old
 
+# Local workspace governance & agent tracking (kept locally only)
+.agent/
+AGENTS.md
+PROJECT.md
+TASKS.md
+STATUS.md
+HANDOFF.md
+
 # Local environment & OAuth credential files
 .env
 .env.local
@@ -62,6 +69,11 @@ client_secret*.json
 # Generated native taskbar resources
 src-tauri/resources/
 
-# Python caches
+# Internal coordination, build notes & python caches
+coordination/
+design-system/
 __pycache__/
 *.pyc
+MUSIC_INTEGRATION.txt
+tmp/
+graphify-out/

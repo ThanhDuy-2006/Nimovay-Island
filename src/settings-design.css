@@ -207,7 +207,7 @@ body[data-ui="settings"].studio-settings .gps-addr-meta { color: var(--dim); }
 body[data-ui="settings"].studio-settings .tbg-preview { border-color: var(--border); border-radius: 14px; }
 body[data-ui="settings"].studio-settings .tbg-swatch { border-radius: 8px; }
 body[data-ui="settings"].studio-settings .tbg-swatch.active { border-color: var(--accent); }
-body[data-ui="settings"].studio-settings :is(.windows-color-actions .btn[aria-pressed="true"],.desktop-monitor-picker .btn[aria-pressed="true"]) { background: var(--accent); color: var(--on-accent); }
+body[data-ui="settings"].studio-settings :is(.windows-color-actions .btn[aria-pressed="true"],.desktop-monitor-picker .btn[aria-pressed="true"],.wp-quick-monitors .btn[aria-pressed="true"]) { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 @media (min-width: 1100px) {
   body[data-ui="settings"].studio-settings .side { width: 244px; padding-left: 20px; padding-right: 20px; }
   body[data-ui="settings"].studio-settings .content-hdr { padding: 30px 40px 24px; min-height: 124px; }

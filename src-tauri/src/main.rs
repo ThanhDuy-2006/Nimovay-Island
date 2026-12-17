@@ -2,11 +2,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 const LOW_MEM_WEBVIEW2_ARGS: &str = concat!(
-    "--renderer-process-limit=1 ",
-    "--js-flags=--max-old-space-size=96 ",
-    "--disk-cache-size=1048576 ",
-    "--media-cache-size=1048576 ",
-    "--disable-gpu-shader-disk-cache ",
+    "--renderer-process-limit=3 ",
+    "--js-flags=--max-old-space-size=256 ",
+    "--disk-cache-size=16777216 ",
+    "--media-cache-size=16777216 ",
     "--disable-extensions ",
     "--disable-sync ",
     "--disable-component-update ",

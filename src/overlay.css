@@ -196,8 +196,8 @@ html[data-theme-mode="light"] .ov-backdrop.mode-overview {
 .ov-panel.qp-cc-panel {
   width: min(392px, 100%);
   border-radius: var(--lg-radius-panel, 26px);
-  padding: 13px 14px 12px;
-  gap: 9px;
+  padding: 10px 14px 10px;
+  gap: 7px;
   background: var(--lg-refract-sheen), var(--lg-tint, rgba(20, 24, 36, 0.56));
   border: 1px solid var(--lg-border, rgba(255, 255, 255, 0.26));
   box-shadow: var(--lg-shadow);
@@ -389,7 +389,7 @@ html[data-theme-mode="light"] .qp-hero-circle {
 .qp-sliders {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 .qp-slider-card {
   background: rgba(255, 255, 255, 0.045);
@@ -402,8 +402,8 @@ html[data-theme-mode="light"] .qp-hero-circle {
 }
 .qp-slider-card.lg-cc-card {
   border-radius: 22px;
-  padding: 9px 12px 9px;
-  gap: 6px;
+  padding: 7px 12px 7px;
+  gap: 5px;
 }
 .qp-sl-row {
   display: flex;

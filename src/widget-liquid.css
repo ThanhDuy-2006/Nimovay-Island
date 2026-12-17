@@ -1259,5 +1259,104 @@ html[data-theme-mode="light"] .widget-card.style-frameless[data-wtype="minimal_c
 .lg-pv-ring i { width: 16px; height: 16px; border-radius: 50%; border: 2.5px solid #22c55e; }
 .lg-pv-split i { width: 14px; height: 18px; border-radius: 4px; background: rgba(255, 255, 255, 0.22); }
 .lg-pv-split span { width: 14px; height: 18px; border-radius: 4px; background: rgba(56, 189, 248, 0.25); }
+.lg-notes-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.lg-tasks-sync-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--fg-muted);
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.lg-tasks-sync-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--fg);
+}
+.lg-tasks-sync-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.45);
+  display: inline-block;
+  flex-shrink: 0;
+}
+.lg-tasks-sync-btn.is-connected {
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.14);
+  color: #a7f3d0;
+}
+.lg-tasks-sync-btn.is-connected .lg-tasks-sync-dot {
+  background: #34d399;
+}
+.lg-memo-txt-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+}
+.lg-memo-txt-btn:hover .lg-memo-txt-span {
+  text-decoration: underline;
+}
+.lg-memo-txt-span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lg-memo-row.is-done .lg-memo-txt-span {
+  text-decoration: line-through;
+}
+.lg-memo-due {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--fg-muted);
+}
+.dwe-tasks-link-info {
+  margin-top: 6px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.86);
+}
+.dwe-tasks-link-info[hidden] {
+  display: none;
+}
+.dwe-tasks-link-note {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.62);
+}
+.dwe-tasks-link-btn {
+  align-self: flex-start;
+  padding: 4px 10px;
+  font-size: 11px;
+}
 .lg-pv-card i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .lg-pv-card span { width: 18px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.35); }

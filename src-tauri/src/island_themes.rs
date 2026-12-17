@@ -2569,6 +2569,41 @@ pub fn apply_theme_packs_to_monitors_with_backend<B: WallpaperBackend>(
     all_monitors: &[MonitorViewport],
     backend: &B,
 ) -> Result<ThemeApplyResult, String> {
+    apply_theme_packs_to_monitors_with_backend_opts(
+        data_dir,
+        pack_id,
+        mode_override,
+        fit_mode_override,
+        custom_bg_path,
+        lock_layout,
+        pause_on_battery,
+        previous_enable_widgets,
+        previous_widgets_monitor_index,
+        viewport,
+        target_monitor_ids,
+        all_monitors,
+        false,
+        backend,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn apply_theme_packs_to_monitors_with_backend_opts<B: WallpaperBackend>(
+    data_dir: &Path,
+    pack_id: &str,
+    mode_override: Option<&str>,
+    fit_mode_override: Option<&str>,
+    custom_bg_path: Option<&str>,
+    lock_layout: Option<bool>,
+    pause_on_battery: Option<bool>,
+    previous_enable_widgets: Option<bool>,
+    previous_widgets_monitor_index: usize,
+    viewport: MonitorViewport,
+    target_monitor_ids: Option<&[String]>,
+    all_monitors: &[MonitorViewport],
+    keep_widgets: bool,
+    backend: &B,
+) -> Result<ThemeApplyResult, String> {
     let _theme_guard = THEME_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _ = ensure_builtin_theme_packs(data_dir);
     let (pack_root, manifest) = load_pack_manifest(data_dir, pack_id)?;
@@ -2867,10 +2902,17 @@ pub fn apply_theme_packs_to_monitors_with_backend<B: WallpaperBackend>(
                             else if st.paused_reason == "battery_saver" { "video tạm dừng do đang dùng pin" }
                             else if st.paused_reason == "fullscreen" { "video tạm dừng do toàn màn hình" }
                             else { "video đã nạp, đang tạm dừng" };
-                        let msg = format!(
-                            "Đã áp dụng \"{}\" lên {} ({}, {})",
-                            manifest.title, mname, playback, fit_label
-                        );
+                        let msg = if keep_widgets {
+                            format!(
+                                "Đã đổi hình nền trên {} ({}, {} · giữ nguyên widget)",
+                                mname, playback, fit_label
+                            )
+                        } else {
+                            format!(
+                                "Đã áp dụng \"{}\" lên {} ({}, {})",
+                                manifest.title, mname, playback, fit_label
+                            )
+                        };
                         Ok(MonitorThemeState {
                             monitor_id: mid.clone(),
                             monitor_name: mname,
@@ -2914,10 +2956,17 @@ pub fn apply_theme_packs_to_monitors_with_backend<B: WallpaperBackend>(
                                 prefs_dirty = true;
                             }
                         }
-                        let msg = format!(
-                            "Đã áp dụng \"{}\" lên {} (ảnh nền Windows · {})",
-                            manifest.title, mname, fit_label
-                        );
+                        let msg = if keep_widgets {
+                            format!(
+                                "Đã đổi hình nền lên {} (ảnh nền Windows · {} · giữ nguyên widget)",
+                                mname, fit_label
+                            )
+                        } else {
+                            format!(
+                                "Đã áp dụng \"{}\" lên {} (ảnh nền Windows · {})",
+                                manifest.title, mname, fit_label
+                            )
+                        };
                         Ok(MonitorThemeState {
                             monitor_id: mid.clone(),
                             monitor_name: mname,
@@ -2943,14 +2992,16 @@ pub fn apply_theme_packs_to_monitors_with_backend<B: WallpaperBackend>(
 
         match step_result {
             Ok(mon_state) => {
-                let mut per_mon_widgets = scale_theme_widgets_for_monitor(
-                    &manifest.widgets,
-                    manifest.reference_resolution[0],
-                    manifest.reference_resolution[1],
-                    &vp,
-                    &manifest.id,
-                );
-                batch_new_widgets.append(&mut per_mon_widgets);
+                if !keep_widgets {
+                    let mut per_mon_widgets = scale_theme_widgets_for_monitor(
+                        &manifest.widgets,
+                        manifest.reference_resolution[0],
+                        manifest.reference_resolution[1],
+                        &vp,
+                        &manifest.id,
+                    );
+                    batch_new_widgets.append(&mut per_mon_widgets);
+                }
                 applied_monitor_states.push(mon_state);
             }
             Err(err_msg) => {
@@ -3002,22 +3053,36 @@ pub fn apply_theme_packs_to_monitors_with_backend<B: WallpaperBackend>(
         return Err(format!("Không thể lưu dữ liệu hoàn tác (đã khôi phục): {}", err));
     }
 
-    let merged_widgets = merge_widgets_replacing_monitors(
-        remove_widgets_from_monitors(existing_widgets, &target_id_list, &all_monitors.iter().map(MonitorViewport::stable_id).collect::<Vec<_>>()),
-        &target_id_list,
-        link_batch_widgets(batch_new_widgets, manifest.widgets.len(), &manifest.id),
-    );
-    let widgets_count = merged_widgets.len();
-    let widgets_json = serde_json::to_vec_pretty(&merged_widgets).map_err(|e| e.to_string())?;
-    if let Err(err) = atomic_write_bytes(&widgets_path, &widgets_json) {
-        rollback_all_applied();
-        return Err(format!(
-            "Không thể ghi bố cục widget (đã hoàn tác hình nền): {}",
-            err
-        ));
-    }
+    let widgets_count = if keep_widgets {
+        existing_widgets.len()
+    } else {
+        let merged_widgets = merge_widgets_replacing_monitors(
+            remove_widgets_from_monitors(
+                existing_widgets,
+                &target_id_list,
+                &all_monitors
+                    .iter()
+                    .map(MonitorViewport::stable_id)
+                    .collect::<Vec<_>>(),
+            ),
+            &target_id_list,
+            link_batch_widgets(batch_new_widgets, manifest.widgets.len(), &manifest.id),
+        );
+        let cnt = merged_widgets.len();
+        let widgets_json = serde_json::to_vec_pretty(&merged_widgets).map_err(|e| e.to_string())?;
+        if let Err(err) = atomic_write_bytes(&widgets_path, &widgets_json) {
+            rollback_all_applied();
+            return Err(format!(
+                "Không thể ghi bố cục widget (đã hoàn tác hình nền): {}",
+                err
+            ));
+        }
+        cnt
+    };
 
-    next_state.layout_locked = eff_lock;
+    if !keep_widgets {
+        next_state.layout_locked = eff_lock;
+    }
     next_state.can_undo = true;
     next_state.updated_at = now_unix_secs();
     for ms in &applied_monitor_states {
@@ -3038,13 +3103,22 @@ pub fn apply_theme_packs_to_monitors_with_backend<B: WallpaperBackend>(
         } else {
             "ảnh nền Windows"
         };
-        format!(
-            "Đã áp dụng \"{}\" lên {} màn hình ({}, {})",
-            manifest.title,
-            applied_monitor_states.len(),
-            mode_lbl,
-            fit_label
-        )
+        if keep_widgets {
+            format!(
+                "Đã đổi hình nền lên {} màn hình ({}, {} · giữ nguyên widget)",
+                applied_monitor_states.len(),
+                mode_lbl,
+                fit_label
+            )
+        } else {
+            format!(
+                "Đã áp dụng \"{}\" lên {} màn hình ({}, {})",
+                manifest.title,
+                applied_monitor_states.len(),
+                mode_lbl,
+                fit_label
+            )
+        }
     };
     next_state.status_message = status_message.clone();
     sync_summary_top_fields(&mut next_state, Some(&primary_target_id));
@@ -3136,6 +3210,7 @@ pub fn apply_theme_pack(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 pub fn apply_theme_packs_to_monitors(
     data_dir: &Path,
     pack_id: &str,
@@ -3150,7 +3225,7 @@ pub fn apply_theme_packs_to_monitors(
     target_monitor_ids: Option<&[String]>,
     all_monitors: &[MonitorViewport],
 ) -> Result<ThemeApplyResult, String> {
-    apply_theme_packs_to_monitors_with_backend(
+    apply_theme_packs_to_monitors_with_options(
         data_dir,
         pack_id,
         mode_override,
@@ -3163,6 +3238,40 @@ pub fn apply_theme_packs_to_monitors(
         viewport,
         target_monitor_ids,
         all_monitors,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn apply_theme_packs_to_monitors_with_options(
+    data_dir: &Path,
+    pack_id: &str,
+    mode_override: Option<&str>,
+    fit_mode_override: Option<&str>,
+    custom_bg_path: Option<&str>,
+    lock_layout: Option<bool>,
+    pause_on_battery: Option<bool>,
+    previous_enable_widgets: Option<bool>,
+    previous_widgets_monitor_index: usize,
+    viewport: MonitorViewport,
+    target_monitor_ids: Option<&[String]>,
+    all_monitors: &[MonitorViewport],
+    keep_widgets: bool,
+) -> Result<ThemeApplyResult, String> {
+    apply_theme_packs_to_monitors_with_backend_opts(
+        data_dir,
+        pack_id,
+        mode_override,
+        fit_mode_override,
+        custom_bg_path,
+        lock_layout,
+        pause_on_battery,
+        previous_enable_widgets,
+        previous_widgets_monitor_index,
+        viewport,
+        target_monitor_ids,
+        all_monitors,
+        keep_widgets,
         &RealWallpaperBackend,
     )
 }
@@ -4814,5 +4923,52 @@ mod tests {
         assert!(!m1.wallpaper_status.active);
         assert!(!m1.wallpaper_status.playing);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn apply_wallpaper_only_keeps_existing_widgets_intact() {
+        let dir = std::env::temp_dir().join(format!("island_keep_widgets_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let existing_raw = r#"[{"id":"custom_quote_1","type":"quote","x":120,"y":140,"size":"md","monitorIds":["DISP:M1"],"opts":{"quote":"Keep me"}}]"#;
+        std::fs::write(dir.join("desktop_widgets.txt"), existing_raw).unwrap();
+
+        let monitors = vec![MonitorViewport {
+            id: "DISP:M1".to_string(),
+            friendly_name: "Màn 1".to_string(),
+            x: 0,
+            y: 0,
+            phys_w: 1920,
+            phys_h: 1080,
+            scale_factor: 1.0,
+            monitor_index: 0,
+        }];
+        let backend = MockWallpaper::new("C:\\old\\wall.jpg");
+        let res = apply_theme_packs_to_monitors_with_backend_opts(
+            &dir,
+            "pastel_bloom",
+            Some("static"),
+            Some("fill"),
+            None,
+            Some(true),
+            Some(true),
+            Some(false),
+            0,
+            monitors[0].clone(),
+            Some(&["DISP:M1".to_string()]),
+            &monitors,
+            true,
+            &backend,
+        )
+        .unwrap();
+
+        assert!(res.ok);
+        assert_eq!(res.widgets_count, 1);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("desktop_widgets.txt")).unwrap(),
+            existing_raw
+        );
+        assert!(res.status_message.contains("giữ nguyên widget"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

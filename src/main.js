@@ -220,6 +220,9 @@ let settings = {
   alarmStyle: "alarm",
   alarmDuration: 10,
   hideFullscreen: true,
+  keepAwakeMode: "display",
+  keepAwakeDuration: 0,
+  keepAwakePauseLowBattery: true,
   statusRing: "auto", // "auto" (pin) | "water" | "todo" | "off"
   // Màn hình
   monitorMode: "single",
@@ -299,6 +302,9 @@ let settings = {
   waterInterval: 0,
   // Khay tệp & Clipboard (Nimovay 1.2.0)
   shelfClear: false,
+  shelfDragMode: "copy",
+  quickLookEnabled: true,
+  internalScreenshot: true,
   clipboard: true,
   clipboardMax: 50,
   clipboardKeep: true,
@@ -567,6 +573,7 @@ const UX_ICONS = {
   link: '<path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"/><path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7.1 7.1l1.1-1.1"/>',
   video: '<rect x="2" y="5" width="15" height="14" rx="2"/><polygon points="22 7 17 12 22 17 22 7"/>',
   box: '<path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M10 12h4"/>',
+  eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="3"/>',
   pinTag: '<path d="M16 3l5 5-7 7-4 1-3 3-2-2 3-3 1-4 7-7z"/>',
   star: '<polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/>',
   heart: '<path d="M12 21s-7-4.5-9.5-9A5.5 5.5 0 0 1 12 6.8 5.5 5.5 0 0 1 21.5 12c-2.5 4.5-9.5 9-9.5 9z"/>',
@@ -594,7 +601,7 @@ function renderNotifIcon(iconKey, size = 13) {
 }
 
 let notifList = [
-  { icon: "spark", title: "Chào mừng đến với Nimovay 1.0.1", sub: "Tai thỏ thông minh đã sẵn sàng đồng hành cùng bạn", time: "Hôm nay" }
+  { icon: "spark", title: "Chào mừng đến với Nimovay 1.0.2", sub: "Tai thỏ thông minh đã sẵn sàng đồng hành cùng bạn", time: "Hôm nay" }
 ];
 let unreadNotifCount = 0;
 
@@ -3610,7 +3617,7 @@ function schedulePetBlink() {
 }
 
 function syncMainTimersAndDemand() {
-  const hiddenOrFs = !!(document.hidden || isFullscreenHidden);
+  const hiddenOrFs = !!(document.hidden || isFullscreenHidden || settings.enableIsland === false);
   mn?.classList.toggle("is-hidden-fs", hiddenOrFs);
 
   const idleElapsed = Date.now() - lastPetActivityAt;
@@ -3651,7 +3658,7 @@ function syncMainTimersAndDemand() {
         const now = performance.now();
         const dtSec = (now - lastMediaTickMs) / 1000;
         lastMediaTickMs = now;
-        if (document.hidden || isFullscreenHidden) return;
+        if (document.hidden || isFullscreenHidden || settings.enableIsland === false) return;
         if (mediaState.hasSession && mediaState.playing && dtSec > 0 && dtSec < 2.5) {
           if (mediaState.dur <= 0 || mediaState.pos < mediaState.dur) {
             mediaState.pos += dtSec;
@@ -4149,7 +4156,7 @@ if (myWindowLabel === "main") {
   // Phím tắt toàn cục từ Rust: Alt + Space (Mở AI) · Alt + S (Chụp cửa sổ gửi AI)
   listen("island-hotkey", (e) => {
     const act = e?.payload?.action;
-    if (!act || settings.globalHotkeys === false) return;
+    if (!act || settings.globalHotkeys === false || settings.enableIsland === false) return;
     if (act === "open_ai") {
       playTone("tick");
       openNotch("ai");
@@ -7126,10 +7133,17 @@ function renderClipboardImagesShelf() {
     if (safeThumb) {
       const thumbEl = document.createElement("img");
       thumbEl.alt = "";
+      thumbEl.draggable = false;
       thumbEl.src = safeThumb;
       card.prepend(thumbEl);
     }
+    attachNativeDragOut(
+      card,
+      () => ({ kind: "clip_image", clipImageId: img.id }),
+      { ignoreSelector: ".sh-clip-img-btn" }
+    );
     card.addEventListener("click", (e) => {
+      if (wasJustNativeDragged(card)) return;
       if (e.target.closest(".sh-clip-img-btn")) return;
       e.stopPropagation();
       playTone("tick");
@@ -7219,7 +7233,14 @@ function renderClipboardList(force = false) {
       <button class="sh-clip-act del sh-clip-del" title="Xóa mục này">×</button>
     `;
 
+    attachNativeDragOut(
+      row,
+      () => ({ kind: "text", text: raw }),
+      { ignoreSelector: ".sh-clip-act" }
+    );
+
     row.addEventListener("click", (e) => {
+      if (wasJustNativeDragged(row)) return;
       e.stopPropagation();
       navigator.clipboard?.writeText(raw).catch(() => {});
       playTone("tick");
@@ -7369,6 +7390,187 @@ async function runShelfQuickAction(op) {
   }
 }
 
+let shelfConvertSeq = 0;
+let shelfConvertBusy = false;
+
+function wasJustNativeDragged(el) {
+  return Date.now() - Number(el?.dataset?.nativeDraggedAt || 0) < 260;
+}
+
+function attachNativeDragOut(el, buildPayload, opts = {}) {
+  if (!el || typeof buildPayload !== "function") return;
+  el.draggable = false;
+  let startPt = null;
+  let started = false;
+
+  const cleanup = () => {
+    startPt = null;
+    window.removeEventListener("pointermove", onMove, true);
+    window.removeEventListener("pointerup", onUp, true);
+    window.removeEventListener("pointercancel", onUp, true);
+  };
+
+  const onMove = (ev) => {
+    if (!startPt || started) return;
+    if ((ev.buttons & 1) === 0) {
+      cleanup();
+      return;
+    }
+    const dx = ev.clientX - startPt.x;
+    const dy = ev.clientY - startPt.y;
+    if (dx * dx + dy * dy < 36) return;
+    started = true;
+    cleanup();
+    const payload = buildPayload();
+    if (!payload) return;
+    el.dataset.nativeDraggedAt = String(Date.now());
+    setHoverCollapseLock("dragOut", true);
+    invoke("start_native_drag_out", payload)
+      .then((res) => {
+        el.dataset.nativeDraggedAt = String(Date.now());
+        if (typeof opts.onDone === "function") opts.onDone(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        setHoverCollapseLock("dragOut", false);
+      });
+  };
+
+  const onUp = () => cleanup();
+
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    if (opts.ignoreSelector && e.target.closest(opts.ignoreSelector)) return;
+    started = false;
+    startPt = { x: e.clientX, y: e.clientY };
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onUp, true);
+  });
+}
+
+function updateShelfDragModeBtn() {
+  const btn = document.getElementById("btnShelfDragMode");
+  if (!btn) return;
+  const isMove = settings.shelfDragMode === "move";
+  btn.textContent = isMove ? "Di chuyển" : "Sao chép";
+  btn.classList.toggle("is-move", isMove);
+  btn.title = isMove
+    ? "Đang ở chế độ Di chuyển khi kéo tệp ra khỏi Khay (bấm để đổi sang Sao chép)"
+    : "Đang ở chế độ Sao chép khi kéo tệp ra khỏi Khay (bấm để đổi sang Di chuyển)";
+}
+
+function updateShelfConvertProgressUi(prog) {
+  const chipsEl = document.getElementById("shelfConvertChips");
+  const progEl = document.getElementById("shelfConvertProgress");
+  const txtEl = document.getElementById("shelfConvertProgTxt");
+  const active = Boolean(prog && prog.active);
+  shelfConvertBusy = active;
+  if (chipsEl) chipsEl.style.display = active ? "none" : "flex";
+  if (progEl) progEl.style.display = active ? "flex" : "none";
+  if (active && txtEl) {
+    const pct = Math.max(0, Math.min(100, Number(prog.percent) || 0));
+    txtEl.textContent = `Đang chuyển ${prog.target || ""} · ${pct}%`;
+  }
+}
+
+async function runShelfConvert(targetId, label) {
+  const paths = getShelfLocalPaths();
+  if (paths.length === 0) {
+    showPetBubble("Chưa có tệp hợp lệ trong khay!");
+    return;
+  }
+  updateShelfConvertProgressUi({ active: true, target: label || targetId, percent: 0 });
+  try {
+    const outcome = await invoke("convert_shelf_files", { paths, target: targetId });
+    if (outcome && Array.isArray(outcome.made) && outcome.made.length > 0) {
+      outcome.made.forEach((f) => addShelfItem(f.name, f.path, f.size));
+      showPetBubble(`Đã chuyển đổi ${outcome.made.length} tệp (${label || targetId.toUpperCase()})`);
+    } else if (outcome?.stopped) {
+      showPetBubble("Đã dừng chuyển đổi tệp.");
+    } else if (outcome?.why) {
+      showPetBubble(outcome.why);
+    }
+  } catch (err) {
+    showPetBubble(String(err || "Không thể chuyển đổi tệp"));
+  } finally {
+    updateShelfConvertProgressUi({ active: false });
+  }
+}
+
+async function refreshShelfConvertChips(localPaths) {
+  const box = document.getElementById("shelfConvertChips");
+  if (!box) return;
+  const seq = ++shelfConvertSeq;
+  if (!Array.isArray(localPaths) || localPaths.length === 0) {
+    box.innerHTML = "";
+    return;
+  }
+  try {
+    const plan = await invoke("inspect_convert_targets", { paths: localPaths });
+    if (seq !== shelfConvertSeq) return;
+    box.innerHTML = "";
+    const targets = Array.isArray(plan?.targets) ? plan.targets : [];
+    targets.forEach((t) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sh-qbtn";
+      btn.textContent = t.label;
+      btn.title = `Chuyển đổi sang ${t.label} (lưu cạnh tệp gốc, không ghi đè)`;
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        playTone("tick");
+        runShelfConvert(t.id, t.label);
+      });
+      box.appendChild(btn);
+    });
+  } catch (_) {
+    if (seq === shelfConvertSeq) box.innerHTML = "";
+  }
+}
+
+document.getElementById("btnShelfDragMode")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  playTone("tick");
+  settings.shelfDragMode = settings.shelfDragMode === "move" ? "copy" : "move";
+  updateShelfDragModeBtn();
+  applySettingsUI("shelfDragMode");
+  saveSettingsState();
+});
+
+document.getElementById("btnShelfShot")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  playTone("tick");
+  invoke("capture_internal_screenshot", { mode: "area" }).catch(() => {});
+});
+
+document.getElementById("btnShelfShot")?.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  playTone("tick");
+  invoke("capture_internal_screenshot", { mode: "screen" }).catch(() => {});
+});
+
+document.getElementById("btnShelfConvertCancel")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  playTone("tick");
+  invoke("cancel_file_convert").catch(() => {});
+});
+
+listen("island-convert-progress", (e) => {
+  if (e?.payload) updateShelfConvertProgressUi(e.payload);
+}).catch(() => {});
+
+listen("island-screenshot-taken", (e) => {
+  const item = e?.payload;
+  if (!item || !item.path) return;
+  if (myWindowLabel === "main") {
+    addShelfItem(item.name || "Screenshot.png", item.path, item.size || "PNG");
+  }
+  refreshClipboardImages();
+  showPetBubble("Đã chụp màn hình — lưu vào Khay & Clipboard!");
+}).catch(() => {});
+
 document.getElementById("btnShelfSendPhone")?.addEventListener("click", (e) => {
   e.stopPropagation();
   playTone("tick");
@@ -7378,21 +7580,6 @@ document.getElementById("btnShelfZip")?.addEventListener("click", (e) => {
   e.stopPropagation();
   playTone("tick");
   runShelfQuickAction("zip");
-});
-document.getElementById("btnShelfImgHalf")?.addEventListener("click", (e) => {
-  e.stopPropagation();
-  playTone("tick");
-  runShelfQuickAction("half");
-});
-document.getElementById("btnShelfImgJpg")?.addEventListener("click", (e) => {
-  e.stopPropagation();
-  playTone("tick");
-  runShelfQuickAction("jpg");
-});
-document.getElementById("btnShelfImgPng")?.addEventListener("click", (e) => {
-  e.stopPropagation();
-  playTone("tick");
-  runShelfQuickAction("png");
 });
 
 function renderShelf(force = false) {
@@ -7404,25 +7591,23 @@ function renderShelf(force = false) {
   pageDirty.shelf = false;
   pageRendered.shelf = true;
   shelfLayer.classList.toggle("has", shelfItems.length > 0);
+  updateShelfDragModeBtn();
   const localPaths = getShelfLocalPaths();
   const hasLocal = localPaths.length > 0;
-  const hasImg = localPaths.some(isShelfImagePath);
   const quickBar = document.getElementById("shelfQuickBar");
   if (quickBar) quickBar.style.display = hasLocal ? "flex" : "none";
-  ["btnShelfImgHalf", "btnShelfImgJpg", "btnShelfImgPng"].forEach((id) => {
-    const b = document.getElementById(id);
-    if (b) b.style.display = hasImg ? "inline-flex" : "none";
-  });
+  refreshShelfConvertChips(localPaths);
 
   shelfCardsRow.innerHTML = "";
   shelfItems.forEach((item, idx) => {
     const card = document.createElement("div");
     card.className = "sh-card";
-    card.draggable = true;
-    card.title = `${item.path || item.name}\n• Bấm trái vào thẻ: Mở tệp\n• Shift + Bấm trái: Mở thư mục chứa tệp\n• Bấm gửi QR · Bấm [×] để xóa`;
+    card.draggable = false;
+    card.title = `${item.path || item.name}\n• Kéo ra ngoài để dán/thả vào app khác (${settings.shelfDragMode === "move" ? "Di chuyển" : "Sao chép"})\n• Bấm trái: Mở tệp · Shift + Bấm: Mở thư mục`;
     const hasFile = Boolean(item.path && !/^https?:\/\//i.test(item.path));
     card.innerHTML = `
       ${hasFile ? `<button class="sh-card-send" title="Gửi tệp này qua QR tới điện thoại">${uxIcon("send", 11)}</button>` : ""}
+      ${hasFile ? `<button class="sh-card-prev" title="Xem nhanh tệp này (Quick Look)">${uxIcon("eye", 11)}</button>` : ""}
       <button class="sh-card-del" title="Xóa tệp này khỏi khay">×</button>
       ${getFileIconSvg(item.name)}
       <span class="sh-name">${escapeHtml(item.name)}</span>
@@ -7435,6 +7620,14 @@ function renderShelf(force = false) {
       startLanSendForPaths([item.path]);
     });
 
+    card.querySelector(".sh-card-prev")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      playTone("tick");
+      invoke("quick_look_preview_path", { path: item.path }).catch((err) => {
+        showPetBubble(String(err || "Không mở được xem nhanh"));
+      });
+    });
+
     // Nút [×] xóa riêng từng tệp
     const delBtn = card.querySelector(".sh-card-del");
     delBtn.addEventListener("click", (e) => {
@@ -7445,10 +7638,30 @@ function renderShelf(force = false) {
       saveShelfState();
     });
 
-    card.addEventListener("dragstart", (e) => {
-      e.dataTransfer.setData("text/plain", item.path || item.name);
-    });
+    if (hasFile) {
+      attachNativeDragOut(
+        card,
+        () => ({
+          kind: "files",
+          paths: [item.path],
+          dragMode: settings.shelfDragMode === "move" ? "move" : "copy"
+        }),
+        {
+          ignoreSelector: ".sh-card-send, .sh-card-prev, .sh-card-del",
+          onDone: (res) => {
+            if (res && Array.isArray(res.moved_paths) && res.moved_paths.includes(item.path)) {
+              shelfItems = shelfItems.filter((x) => x.path !== item.path);
+              renderShelf();
+              saveShelfState();
+              showPetBubble("Đã di chuyển tệp ra khỏi Khay!");
+            }
+          }
+        }
+      );
+    }
+
     card.addEventListener("click", (e) => {
+      if (wasJustNativeDragged(card)) return;
       e.stopPropagation();
       playTone("tick");
       if (item.path) {
@@ -7957,7 +8170,14 @@ function renderTodo(force = false) {
       triggerGoogleTasksSync(250);
     });
 
+    attachNativeDragOut(
+      row,
+      () => ({ kind: "text", text: raw }),
+      { ignoreSelector: ".sh-clip-act" }
+    );
+
     row.addEventListener("click", (e) => {
+      if (wasJustNativeDragged(row)) return;
       e.stopPropagation();
       todoList[idx].done = !todoList[idx].done;
       todoList[idx].local_dirty = true;
@@ -8236,6 +8456,7 @@ let lastShellSyncSig = "";
 let lastQpAcrylicSig = "";
 let lastClipMonitorSent = null;
 let lastClipKeepSent = null;
+let lastQuickLookSent = null;
 let lastTaskbarGlassSig = "";
 let taskbarGlassWasEnabled = false;
 
@@ -8384,6 +8605,12 @@ function applySettingsUI(changedKey = "") {
     lastClipKeepSent = nextClipKeep;
     invoke("set_clipboard_keep", { keep: !!settings.clipboardKeep }).catch(() => {});
   }
+  const nextQuickLook = settings.quickLookEnabled !== false;
+  if (myWindowLabel === "main" && nextQuickLook !== lastQuickLookSent) {
+    lastQuickLookSent = nextQuickLook;
+    invoke("set_quick_look_enabled", { enable: nextQuickLook }).catch(() => {});
+  }
+  if (typeof updateShelfDragModeBtn === "function") updateShelfDragModeBtn();
   if (!clipEnabled) {
     clipboardImages = [];
     releaseShelfClipboardImageDom();
@@ -8625,6 +8852,13 @@ function applySettingsUI(changedKey = "") {
         : settings.wallpaperPauseScope === "monitor"
           ? "monitor"
           : "all",
+  }).catch(() => {});
+  invoke("set_keep_awake", {
+    enabled: false,
+    mode: settings.keepAwakeMode === "system" ? "system" : "display",
+    durationMins: Number(settings.keepAwakeDuration) || 0,
+    pauseOnLowBattery: settings.keepAwakePauseLowBattery !== false,
+    prefsOnly: true,
   }).catch(() => {});
 
   // 3. Đồng bộ cài đặt Uống nước (chỉ chạy timer/render khi trang Uống nước bật)
@@ -11779,6 +12013,7 @@ async function wakeNotchTodoFeature() {
   myWindowLabel = resolveMyWindowLabel();
 
   if (myWindowLabel === "main") {
+    await invoke("set_island_visible", { visible: settings.enableIsland !== false }).catch(() => {});
     if (settings.monitorMode === "all") {
       invoke("set_notch_monitors", { allMonitors: true, targetX: null, targetY: null }).catch(() => {});
     } else if (settings.monitor?.x !== undefined) {

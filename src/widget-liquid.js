@@ -423,7 +423,70 @@
     `;
   }
 
-  function renderMemoRowsHtml(items, ctx) {
+  function getLinkedNoteTaskTitle(w) {
+    return (w?.title || "").trim() || "Ghi chú nhanh";
+  }
+
+  function findLinkedNoteTaskIndex(w, todos) {
+    if (!Array.isArray(todos) || todos.length === 0) return -1;
+    const googleId = typeof w?.opts?.linkedTaskGoogleId === "string" ? w.opts.linkedTaskGoogleId.trim() : "";
+    if (googleId) {
+      const byGid = todos.findIndex((t) => t && t.google_id === googleId);
+      if (byGid >= 0) return byGid;
+    }
+    const title = getLinkedNoteTaskTitle(w);
+    const pendingIdx = todos.findIndex((t) => t && !t.done && String(t.text || "").trim() === title);
+    if (pendingIdx >= 0) return pendingIdx;
+    return todos.findIndex((t) => t && String(t.text || "").trim() === title);
+  }
+
+  function buildTasksSyncActionHtml(ctx, extraStateHtml = "") {
+    const gt = ctx?.googleTasks || {};
+    const connected = !!gt.connected;
+    const email = gt.email ? String(gt.email) : "";
+    const label = connected ? "Google Tasks" : "Tasks";
+    const title = connected
+      ? `Đã liên kết Google Tasks${email ? ` (${email})` : ""} — Bấm để đồng bộ ngay`
+      : "Đang liên kết Công việc cục bộ — Bấm để đồng bộ / đăng nhập";
+    return `${extraStateHtml}<button type="button" class="lg-tasks-sync-btn${connected ? " is-connected" : ""}" data-lg-tasks-sync title="${ctx.escapeHtml(title)}"><i class="lg-tasks-sync-dot"></i><span>${label}</span></button>`;
+  }
+
+  function buildGoogleTasksLinkInfoHtml(googleTasks, widgetType) {
+    const connected = !!googleTasks?.connected;
+    const email = googleTasks?.email ? String(googleTasks.email) : "";
+    const statusText = connected
+      ? `Tài khoản đang dùng: ${email || "Google Tasks"} (tự đồng bộ 2 chiều với Công việc & Google Tasks)`
+      : "Chưa đăng nhập Google Tasks — sẽ đồng bộ cục bộ với Công việc & Nhắc nhở.";
+    const noteHint = widgetType === "notes_glass"
+      ? `<div class="dwe-tasks-link-note">Nội dung ghi chú sẽ đồng bộ vào mục ghi chú chi tiết (notes) của công việc trùng tiêu đề widget (mặc định: "Ghi chú nhanh").</div>`
+      : "";
+    return `
+      <div class="dwe-tasks-link-status">${statusText.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div>
+      ${noteHint}
+      <button type="button" class="dwe-btn dwe-tasks-link-btn" data-dwe-open-tasks-settings>Mở Cài đặt Công việc</button>
+    `;
+  }
+
+  function renderMemoRowsHtml(items, ctx, isLinkedTasks = false) {
+    if (isLinkedTasks) {
+      return items.length > 0
+        ? items.slice(0, 6).map((item, idx) => {
+            const dueYmd = typeof item?.due === "string" && /^\d{4}-\d{2}-\d{2}/.test(item.due) ? item.due.slice(0, 10) : "";
+            const dueLabel = dueYmd ? `${dueYmd.slice(8, 10)}/${dueYmd.slice(5, 7)}` : "";
+            const tip = [item?.text || "", dueYmd ? `Hạn: ${dueYmd}` : "", item?.notes || ""].filter(Boolean).join("\n");
+            return `
+              <div class="lg-memo-row${item?.done ? " is-done" : ""}">
+                <button type="button" class="lg-memo-chk" data-lg-check-toggle="${idx}" aria-label="Đánh dấu hoàn thành">${item?.done ? ctx.widIcon("check", "dw-svg-sm") : ""}</button>
+                <button type="button" class="lg-memo-txt lg-memo-txt-btn" data-lg-task-open="${idx}" title="${ctx.escapeHtml(tip)}">
+                  <span class="lg-memo-txt-span">${ctx.escapeHtml(item?.text || "")}</span>
+                  ${dueLabel ? `<span class="lg-memo-due">${ctx.escapeHtml(dueLabel)}</span>` : ""}
+                </button>
+                <button type="button" class="lg-memo-del" data-lg-check-del="${idx}" title="Xóa dòng" aria-label="Xóa dòng">×</button>
+              </div>
+            `;
+          }).join("")
+        : `<div class="lg-ag-empty">Chưa có công việc nào</div>`;
+    }
     return items.length > 0
       ? items.slice(0, 6).map((item, idx) => `
           <div class="lg-memo-row${item?.done ? " is-done" : ""}">
@@ -576,22 +639,31 @@
     }
 
     if (w.type === "notes_glass") {
+      const isLinked = !!opts.linkTasks;
       const notesState = ctx.notes || { notes: {}, status: {}, errors: {} };
-      const val = typeof notesState.notes?.[w.id] === "string"
-        ? notesState.notes[w.id]
-        : (typeof opts.noteText === "string" ? opts.noteText : "");
+      let val = "";
+      if (isLinked) {
+        const todos = Array.isArray(ctx.todos) ? ctx.todos : [];
+        const tidx = findLinkedNoteTaskIndex(w, todos);
+        val = tidx >= 0 && typeof todos[tidx]?.notes === "string" ? todos[tidx].notes : "";
+      } else {
+        val = typeof notesState.notes?.[w.id] === "string"
+          ? notesState.notes[w.id]
+          : (typeof opts.noteText === "string" ? opts.noteText : "");
+      }
       const st = notesState.status?.[w.id] || "";
       const err = notesState.errors?.[w.id] || "";
+      const labelTxt = (w.title || "").trim() || (isLinked ? "Ghi chú · Tasks" : "Ghi chú");
+      const actionsHtml = isLinked
+        ? buildTasksSyncActionHtml(ctx, st ? `<span class="lg-save-state">${ctx.escapeHtml(st)}</span>` : "")
+        : (err
+          ? `<button type="button" class="lg-save-retry" data-lg-note-retry title="${ctx.escapeHtml(err)}">Lỗi lưu · Thử lại</button>`
+          : st ? `<span class="lg-save-state">${ctx.escapeHtml(st)}</span>` : ctx.widIcon("edit", "dw-svg-sm"));
       return `
         <div class="lg-notes">
           <div class="lg-notes-hdr">
-            <span class="lg-notes-label"><i class="lg-dot-accent"></i>Ghi chú</span>
-            <span class="lg-notes-actions">
-              ${err
-                ? `<button type="button" class="lg-save-retry" data-lg-note-retry title="${ctx.escapeHtml(err)}">Lỗi lưu · Thử lại</button>`
-                : st ? `<span class="lg-save-state">${ctx.escapeHtml(st)}</span>` : ctx.widIcon("edit", "dw-svg-sm")
-              }
-            </span>
+            <span class="lg-notes-label"><i class="lg-dot-accent"></i>${ctx.escapeHtml(labelTxt)}</span>
+            <span class="lg-notes-actions">${actionsHtml}</span>
           </div>
           <textarea class="lg-note-input" data-lg-note-input rows="3" maxlength="1200" placeholder="Nhập ghi chú trên màn hình…" aria-label="Nội dung ghi chú">${ctx.escapeHtml(val)}</textarea>
         </div>
@@ -777,25 +849,29 @@
     }
 
     if (w.type === "memo_checklist") {
+      const isLinked = !!opts.linkTasks;
       const notesState = ctx.notes || { checklists: {}, status: {}, errors: {} };
-      const items = Array.isArray(notesState.checklists?.[w.id]) ? notesState.checklists[w.id] : [];
+      const items = isLinked
+        ? (Array.isArray(ctx.todos) ? ctx.todos : [])
+        : (Array.isArray(notesState.checklists?.[w.id]) ? notesState.checklists[w.id] : []);
       const st = notesState.status?.[w.id] || "";
       const err = notesState.errors?.[w.id] || "";
-      const rowsHtml = renderMemoRowsHtml(items, ctx);
+      const rowsHtml = renderMemoRowsHtml(items, ctx, isLinked);
+      const labelTxt = (w.title || "").trim() || (isLinked ? "GHI CHÚ · TASKS" : "GHI CHÚ");
+      const actionsHtml = isLinked
+        ? buildTasksSyncActionHtml(ctx)
+        : (err
+          ? `<button type="button" class="lg-save-retry" data-lg-note-retry title="${ctx.escapeHtml(err)}">Lỗi lưu · Thử lại</button>`
+          : st ? `<span class="lg-save-state">${ctx.escapeHtml(st)}</span>` : "");
       return `
         <div class="lg-memo">
           <div class="lg-memo-hdr">
-            <span class="lg-notes-label"><i class="lg-dot-accent"></i>GHI CHÚ</span>
-            <span class="lg-notes-actions">
-              ${err
-                ? `<button type="button" class="lg-save-retry" data-lg-note-retry title="${ctx.escapeHtml(err)}">Lỗi lưu · Thử lại</button>`
-                : st ? `<span class="lg-save-state">${ctx.escapeHtml(st)}</span>` : ""
-              }
-            </span>
+            <span class="lg-notes-label"><i class="lg-dot-accent"></i>${ctx.escapeHtml(labelTxt)}</span>
+            <span class="lg-notes-actions">${actionsHtml}</span>
           </div>
           <div class="lg-memo-list">${rowsHtml}</div>
           <form class="lg-memo-form" data-lg-check-form>
-            <input type="text" class="lg-check-input" data-lg-check-input maxlength="120" placeholder="+ Thêm mục mới…" aria-label="Thêm mục checklist"/>
+            <input type="text" class="lg-check-input" data-lg-check-input maxlength="120" placeholder="${isLinked ? "+ Thêm công việc mới…" : "+ Thêm mục mới…"}" aria-label="${isLinked ? "Thêm công việc mới" : "Thêm mục checklist"}"/>
             <button type="submit" class="lg-check-add-btn" title="Thêm">+</button>
           </form>
         </div>
@@ -822,7 +898,7 @@
   function updateInPlace(card, body, w, reason, ctx) {
     if (!card || !body || !w) return false;
     const opts = w.opts || {};
-    if (reason === "notes" && ["notes_glass", "memo_checklist"].includes(w.type)) {
+    if (reason === "notes" && ["notes_glass", "memo_checklist"].includes(w.type) && !opts.linkTasks) {
       const slot = body.querySelector(".lg-notes-actions");
       if (slot) {
         const st = ctx.notes?.status?.[w.id] || "";
@@ -839,13 +915,40 @@
         const listEl = body.querySelector(".lg-memo-list");
         if (listEl) {
           const items = Array.isArray(ctx.notes?.checklists?.[w.id]) ? ctx.notes.checklists[w.id] : [];
-          listEl.innerHTML = renderMemoRowsHtml(items, ctx);
+          listEl.innerHTML = renderMemoRowsHtml(items, ctx, false);
         }
         return true;
       }
       const focused = document.activeElement;
       if (focused && body.contains(focused)) return true;
       return false;
+    }
+    if (reason === "tasks" && ["notes_glass", "memo_checklist"].includes(w.type) && !!opts.linkTasks) {
+      const slot = body.querySelector(".lg-notes-actions");
+      const st = ctx.notes?.status?.[w.id] || "";
+      if (slot) {
+        slot.innerHTML = buildTasksSyncActionHtml(
+          ctx,
+          w.type === "notes_glass" && st ? `<span class="lg-save-state">${ctx.escapeHtml(st)}</span>` : ""
+        );
+      }
+      if (w.type === "memo_checklist") {
+        const listEl = body.querySelector(".lg-memo-list");
+        if (listEl) {
+          const todos = Array.isArray(ctx.todos) ? ctx.todos : [];
+          listEl.innerHTML = renderMemoRowsHtml(todos, ctx, true);
+        }
+        return true;
+      }
+      const focused = document.activeElement;
+      if (focused && body.contains(focused)) return true;
+      const ta = body.querySelector("[data-lg-note-input]");
+      if (ta) {
+        const todos = Array.isArray(ctx.todos) ? ctx.todos : [];
+        const tidx = findLinkedNoteTaskIndex(w, todos);
+        ta.value = tidx >= 0 && typeof todos[tidx]?.notes === "string" ? todos[tidx].notes : "";
+      }
+      return true;
     }
     if (reason === "hw" && ["battery_ring", "hybrid_clock", "glass_strip"].includes(w.type)) {
       const pct = Math.max(0, Math.min(100, Number(ctx.hw?.battery_pct) || 0));
@@ -954,6 +1057,28 @@
       });
       f.appendChild(sel);
       bodyEl.appendChild(f);
+      return;
+    }
+    if (w.type === "memo_checklist" || w.type === "notes_glass") {
+      if (!w.opts || typeof w.opts !== "object") w.opts = {};
+      const infoBox = document.createElement("div");
+      infoBox.className = "dwe-tasks-link-info";
+      infoBox.dataset.dweGtasksInfo = w.type;
+      infoBox.hidden = !opts.linkTasks;
+      const renderInfoBox = (gtStatus) => {
+        infoBox.innerHTML = buildGoogleTasksLinkInfoHtml(gtStatus, w.type);
+        infoBox.querySelector("[data-dwe-open-tasks-settings]")?.addEventListener("click", () => {
+          helpers.openTasksSettings?.();
+        });
+      };
+      infoBox._refreshGtasksInfo = renderInfoBox;
+      renderInfoBox(helpers.googleTasks);
+      helpers.addToggle("Liên kết với Công việc & Google Tasks", !!opts.linkTasks, (v) => {
+        w.opts.linkTasks = v;
+        infoBox.hidden = !v;
+        helpers.onToggleLinkTasks?.(w, v);
+      });
+      bodyEl.appendChild(infoBox);
       return;
     }
     if (w.type === "prayer_times") {
@@ -1096,6 +1221,9 @@
     PRAYER_METHODS,
     renderLedTimeSvg,
     computePrayerTimes,
+    getLinkedNoteTaskTitle,
+    findLinkedNoteTaskIndex,
+    buildGoogleTasksLinkInfoHtml,
     getBounds,
     buildInnerHtml,
     hydrateImages,

@@ -356,6 +356,8 @@ async function fetchSmartCalendarState() {
   }
 }
 let widgetTodos = [];
+let widgetGoogleTasksStatus = { connected: false, email: "", last_sync: "" };
+let loadedWidgetGoogleTasksStatus = false;
 let widgetClipboard = [];
 let widgetMedia = null;
 let lastMediaFetchedAt = 0;
@@ -1028,19 +1030,22 @@ function saveWidgetsData() {
 
 function getWidgetDataNeeds() {
   const monId = getCurrentMonitorId();
-  const types = new Set(placedWidgets.filter((w) => isWidgetVisibleOnMonitor(w, monId)).map((w) => w.type));
+  const visibleWidgets = placedWidgets.filter((w) => isWidgetVisibleOnMonitor(w, monId));
+  const types = new Set(visibleWidgets.map((w) => w.type));
+  const hasLinkedTasksWidget = visibleWidgets.some((w) => (w.type === "memo_checklist" || w.type === "notes_glass") && !!w.opts?.linkTasks);
+  const hasLocalNotesWidget = visibleWidgets.some((w) => (w.type === "memo_checklist" || w.type === "notes_glass") && !w.opts?.linkTasks);
   return {
     agenda: types.has("calendar"),
     smartCalendar: types.has("smart_calendar") || types.has("calendar_agenda"),
-    todos: types.has("tasks") || types.has("smart_calendar") || types.has("tasks_today"),
+    todos: types.has("tasks") || types.has("smart_calendar") || types.has("tasks_today") || hasLinkedTasksWidget,
     clipboard: types.has("clipboard"),
     weather: types.has("weather") || types.has("mond_weather") || types.has("sun_cycle") || types.has("mist_weather") || types.has("glass_strip") || types.has("weather_mini") || types.has("weather_hero") || types.has("prayer_times"),
     brightness: types.has("bright_ctrl"),
     media: types.has("bloom_media") || types.has("media") || types.has("mond_media") || types.has("mist_listening") || types.has("mist_visualizer") || types.has("glass_strip") || types.has("media_strip") || types.has("vinyl_media"),
-    mediaThumb: types.has("media") || types.has("media_strip") || types.has("glass_strip") || types.has("vinyl_media") || placedWidgets.some(w => isWidgetVisibleOnMonitor(w, monId) && w.type === "bloom_media" && w.opts?.refStyle !== "wave"),
+    mediaThumb: types.has("media") || types.has("media_strip") || types.has("glass_strip") || types.has("vinyl_media") || visibleWidgets.some((w) => w.type === "bloom_media" && w.opts?.refStyle !== "wave"),
     bin: types.has("mond_bin"),
     water: types.has("water_ring"),
-    notes: types.has("notes_glass") || types.has("memo_checklist")
+    notes: hasLocalNotesWidget
   };
 }
 
@@ -1078,6 +1083,28 @@ async function fetchWidgetTodos() {
     loadedWidgetSources.todos = false;
     return;
   }
+  if (viewMode === "widgets" && widgetsCanvas && widgetsCanvas.children.length > 0) {
+    updateWidgetsTick("tasks");
+  }
+}
+
+function refreshOpenGtasksInfoBoxes() {
+  document.querySelectorAll("#wEdBody [data-dwe-gtasks-info]").forEach((el) => {
+    el._refreshGtasksInfo?.(widgetGoogleTasksStatus);
+  });
+}
+
+async function fetchWidgetGoogleTasksStatus() {
+  loadedWidgetGoogleTasksStatus = true;
+  const st = await invoke("google_tasks_get_status").catch(() => null);
+  if (st && typeof st === "object") {
+    widgetGoogleTasksStatus = {
+      connected: !!st.connected,
+      email: String(st.email || ""),
+      last_sync: String(st.last_sync || "")
+    };
+  }
+  refreshOpenGtasksInfoBoxes();
   if (viewMode === "widgets" && widgetsCanvas && widgetsCanvas.children.length > 0) {
     updateWidgetsTick("tasks");
   }
@@ -1521,8 +1548,9 @@ async function syncWidgetDataSources() {
   if (!needs.todos) {
     widgetTodos = [];
     loadedWidgetSources.todos = false;
-  } else if (!loadedWidgetSources.todos) {
-    tasks.push(fetchWidgetTodos());
+  } else {
+    if (!loadedWidgetSources.todos) tasks.push(fetchWidgetTodos());
+    if (!loadedWidgetGoogleTasksStatus) tasks.push(fetchWidgetGoogleTasksStatus());
   }
   if (needs.smartCalendar) {
     tasks.push(fetchSmartCalendarState());
@@ -2011,6 +2039,7 @@ function buildLiquidContext(now = new Date()) {
     mediaPosSecs: hasSession ? getMediaLivePosSecs() : 0,
     weather: widgetWeather,
     todos: widgetTodos,
+    googleTasks: widgetGoogleTasksStatus,
     smartCal: smartCalendarState,
     water: widgetWater,
     notes: widgetNotes,
@@ -3689,8 +3718,25 @@ function renderWidgets() {
         return;
       }
 
+      const lgTasksSync = e.target.closest("[data-lg-tasks-sync]");
+      if (lgTasksSync && (w.type === "memo_checklist" || w.type === "notes_glass") && w.opts?.linkTasks) {
+        e.stopPropagation();
+        await emit("island-google-sync-req", {
+          action: widgetGoogleTasksStatus.connected ? "sync" : "manual_sync",
+          delayMs: 0,
+          reloadFromDisk: true
+        }).catch(() => {});
+        showUndoToast(
+          widgetGoogleTasksStatus.connected
+            ? "Đang đồng bộ Google Tasks..."
+            : "Đang mở liên kết Google Tasks...",
+          false
+        );
+        return;
+      }
+
       const lgTaskOpen = e.target.closest("[data-lg-task-open]");
-      if (lgTaskOpen && w.type === "tasks_today") {
+      if (lgTaskOpen && (w.type === "tasks_today" || (w.type === "memo_checklist" && !!w.opts?.linkTasks))) {
         e.stopPropagation();
         openTaskEditorModal({ idx: Number(lgTaskOpen.dataset.lgTaskOpen) });
         return;
@@ -3713,6 +3759,15 @@ function renderWidgets() {
       if (lgChkToggle && w.type === "memo_checklist") {
         e.stopPropagation();
         const idx = Number(lgChkToggle.dataset.lgCheckToggle);
+        if (w.opts?.linkTasks) {
+          if (Number.isInteger(idx) && widgetTodos[idx]) {
+            widgetTodos[idx].done = !widgetTodos[idx].done;
+            widgetTodos[idx].local_dirty = true;
+            updateWidgetsTick("tasks");
+            await persistWidgetTodosAndSync();
+          }
+          return;
+        }
         const list = Array.isArray(widgetNotes.checklists[w.id]) ? widgetNotes.checklists[w.id] : [];
         if (Number.isInteger(idx) && list[idx]) {
           list[idx].done = !list[idx].done;
@@ -3727,6 +3782,14 @@ function renderWidgets() {
       if (lgChkDel && w.type === "memo_checklist") {
         e.stopPropagation();
         const idx = Number(lgChkDel.dataset.lgCheckDel);
+        if (w.opts?.linkTasks) {
+          if (Number.isInteger(idx) && widgetTodos[idx]) {
+            const removed = widgetTodos.splice(idx, 1)[0];
+            updateWidgetsTick("tasks");
+            await persistWidgetTodosAndSync(removed?.google_id ? [removed.google_id] : []);
+          }
+          return;
+        }
         const list = Array.isArray(widgetNotes.checklists[w.id]) ? widgetNotes.checklists[w.id] : [];
         if (Number.isInteger(idx) && list[idx]) {
           list.splice(idx, 1);
@@ -3960,6 +4023,18 @@ function renderWidgets() {
     body.addEventListener("input", (e) => {
       const ta = e.target.closest("[data-lg-note-input]");
       if (!ta || w.type !== "notes_glass") return;
+      if (w.opts?.linkTasks) {
+        widgetNotes.status[w.id] = "Chưa lưu…";
+        delete widgetNotes.errors[w.id];
+        updateWidgetsTick("tasks");
+        const prevTimer = noteSaveTimers.get(w.id);
+        if (prevTimer) clearTimeout(prevTimer);
+        noteSaveTimers.set(w.id, setTimeout(() => {
+          noteSaveTimers.delete(w.id);
+          persistLinkedGlassNoteToTodos(w, ta.value);
+        }, 450));
+        return;
+      }
       widgetNotes.notes[w.id] = ta.value;
       widgetNotes.status[w.id] = "Chưa lưu…";
       delete widgetNotes.errors[w.id];
@@ -3981,6 +4056,13 @@ function renderWidgets() {
       const inp = form.querySelector("[data-lg-check-input]");
       const txt = (inp?.value || "").trim();
       if (!txt) return;
+      if (w.opts?.linkTasks) {
+        widgetTodos.unshift({ text: txt, done: false, local_dirty: true });
+        if (inp) inp.value = "";
+        updateWidgetsTick("tasks");
+        await persistWidgetTodosAndSync();
+        return;
+      }
       const list = Array.isArray(widgetNotes.checklists[w.id]) ? widgetNotes.checklists[w.id] : [];
       list.push({ text: txt, done: false });
       widgetNotes.checklists[w.id] = list;
@@ -4251,7 +4333,7 @@ function updateWidgetsTick(reason = "timer") {
     } else if (reason === "smart_calendar") {
       shouldUpdate = w.type === "smart_calendar" || w.type === "calendar_agenda";
     } else if (reason === "tasks") {
-      shouldUpdate = w.type === "tasks" || w.type === "smart_calendar" || w.type === "tasks_today";
+      shouldUpdate = w.type === "tasks" || w.type === "smart_calendar" || w.type === "tasks_today" || ((w.type === "memo_checklist" || w.type === "notes_glass") && !!w.opts?.linkTasks);
     } else if (reason === "clipboard") {
       shouldUpdate = w.type === "clipboard";
     } else if (reason === "media") {
@@ -4261,7 +4343,7 @@ function updateWidgetsTick(reason = "timer") {
     } else if (reason === "water") {
       shouldUpdate = w.type === "water_ring";
     } else if (reason === "notes") {
-      shouldUpdate = w.type === "notes_glass" || w.type === "memo_checklist";
+      shouldUpdate = (w.type === "notes_glass" || w.type === "memo_checklist") && !w.opts?.linkTasks;
     } else if (reason === "bin") {
       shouldUpdate = w.type === "mond_bin";
     } else if (reason === "timer") {
@@ -4271,7 +4353,7 @@ function updateWidgetsTick(reason = "timer") {
         shouldUpdate = minChanged;
       } else if (w.type === "glass_strip" || w.type === "led_clock") {
         shouldUpdate = !!w.opts?.showSeconds || minChanged;
-      } else if (w.type === "month" || w.type === "calendar" || w.type === "smart_calendar" || w.type === "calendar_agenda" || w.type === "day_card" || w.type === "mist_weather" || w.type === "robot_day" || w.type === "bloom_day" || w.type === "tasks" || w.type === "tasks_today") {
+      } else if (w.type === "month" || w.type === "calendar" || w.type === "smart_calendar" || w.type === "calendar_agenda" || w.type === "day_card" || w.type === "mist_weather" || w.type === "robot_day" || w.type === "bloom_day" || w.type === "tasks" || w.type === "tasks_today" || (w.type === "memo_checklist" && !!w.opts?.linkTasks)) {
         shouldUpdate = dayChanged;
       }
     }
@@ -5555,7 +5637,28 @@ function openWidgetEditor(wid) {
   }
   const liquidMod = typeof window !== "undefined" ? window.LiquidWidgets : null;
   if (liquidMod?.LIQUID_TYPES_SET?.has(w.type)) {
-    liquidMod.buildEditorFields?.(w, bodyEl, commit, { addToggle });
+    if (w.type === "memo_checklist" || w.type === "notes_glass") {
+      fetchWidgetGoogleTasksStatus().catch(() => {});
+    }
+    liquidMod.buildEditorFields?.(w, bodyEl, commit, {
+      addToggle,
+      googleTasks: widgetGoogleTasksStatus,
+      onToggleLinkTasks: (_widget, enabled) => {
+        syncWidgetDataSources().then(() => {
+          renderWidgets();
+          if (enabled && widgetGoogleTasksStatus.connected) {
+            emit("island-google-sync-req", {
+              action: "sync",
+              delayMs: 150,
+              reloadFromDisk: true
+            }).catch(() => {});
+          }
+        });
+      },
+      openTasksSettings: () => {
+        invoke("open_settings_window", { page: "productivity", tab: "tasks" }).catch(() => {});
+      }
+    });
   }
 
   setAnimatedHidden(widgetEditor, false);
@@ -5593,7 +5696,17 @@ listen("island-widget-arrange-sync", (e) => {
 document.getElementById("btnArrangeWidgets")?.addEventListener("click", () => setWidgetArrangeMode(true));
 document.getElementById("btnFinishArrange")?.addEventListener("click", () => setWidgetArrangeMode(false));
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && arrangingWidgets) { e.preventDefault(); setWidgetArrangeMode(false); }
+  if (e.key === "Escape") {
+    if (widgetCtxMenu && !widgetCtxMenu.hidden && !widgetCtxMenu.hasAttribute("data-closing")) {
+      e.preventDefault();
+      setAnimatedHidden(widgetCtxMenu, true);
+      return;
+    }
+    if (arrangingWidgets) {
+      e.preventDefault();
+      setWidgetArrangeMode(false);
+    }
+  }
 });
 
 document.getElementById("btnCloseEditor")?.addEventListener("click", closeWidgetEditor);
@@ -6513,47 +6626,115 @@ document.addEventListener("pointerdown", (e) => {
   }
 });
 
+window.addEventListener("blur", () => {
+  if (widgetCtxMenu && !widgetCtxMenu.hidden && !widgetCtxMenu.hasAttribute("data-closing")) {
+    setAnimatedHidden(widgetCtxMenu, true);
+  }
+});
+
 // ============================================================
 // SCENE WORKSPACE STRIP (?view=scene)
 // ============================================================
+const SCENE_THUMB_TTL_MS = 10000;
+let sceneThumbCache = new Map();
+let lastSceneSig = "";
+let sceneRefreshing = false;
+
+function setSceneThumbContent(thumbEl, appName, src) {
+  if (!thumbEl || !thumbEl.isConnected) return;
+  const safeSrc = sanitizeImageDataUrl(src);
+  if (!safeSrc) return;
+  const prevImg = thumbEl.querySelector("img");
+  if (prevImg) {
+    if (prevImg.src !== safeSrc) prevImg.src = safeSrc;
+    return;
+  }
+  thumbEl.textContent = "";
+  const img = document.createElement("img");
+  img.alt = "";
+  img.src = safeSrc;
+  thumbEl.appendChild(img);
+}
+
 async function refreshSceneStrip() {
-  if (viewMode !== "scene" || isDesktopPaused) return;
+  if (viewMode !== "scene" || isDesktopPaused || sceneRefreshing) return;
   const cardsEl = document.getElementById("sceneCards");
   if (!cardsEl) return;
-  const wins = await invoke("list_open_windows").catch(() => []);
-  if (isDesktopPaused || !Array.isArray(wins)) return;
-  sceneWindows = wins.slice(0, 7);
-  cardsEl.innerHTML = "";
-  sceneWindows.forEach((w) => {
-    const card = document.createElement("div");
-    card.className = "sc-card" + (w.is_foreground ? " fg" : "");
-    card.title = `${w.title || w.app_name}\n• Bấm: Chuyển sang cửa sổ\n• Shift + Bấm: Gom cùng nhóm ứng dụng`;
-    const thumb = document.createElement("div");
-    thumb.className = "sc-thumb";
-    thumb.textContent = w.app_name || "";
-    const lbl = document.createElement("div");
-    lbl.className = "sc-label";
-    lbl.textContent = w.app_name || w.title || "App";
-    card.append(thumb, lbl);
+  sceneRefreshing = true;
+  try {
+    const wins = await invoke("list_open_windows").catch(() => null);
+    if (isDesktopPaused || !Array.isArray(wins)) return;
+    sceneWindows = wins.slice(0, 7);
+    const activeHwnds = new Set(sceneWindows.map((w) => w.hwnd));
+    for (const key of sceneThumbCache.keys()) {
+      if (!activeHwnds.has(key)) sceneThumbCache.delete(key);
+    }
 
-    invoke("capture_window_thumb", { hwnd: w.hwnd, maxW: 210 }).then((b64) => {
-      const safeSrc = sanitizeImageDataUrl(b64);
-      if (safeSrc && thumb.isConnected && !isDesktopPaused) {
-        thumb.textContent = "";
-        const img = document.createElement("img");
-        img.alt = "";
-        img.src = safeSrc;
-        thumb.appendChild(img);
+    const now = Date.now();
+    const sig = sceneWindows
+      .map((w) => `${w.hwnd}:${w.is_foreground ? 1 : 0}:${w.title || w.app_name || ""}`)
+      .join("|");
+
+    if (sig === lastSceneSig && cardsEl.childElementCount === sceneWindows.length) {
+      let refreshedOne = false;
+      Array.from(cardsEl.children).forEach((card, idx) => {
+        if (refreshedOne) return;
+        const w = sceneWindows[idx];
+        if (!w) return;
+        const cached = sceneThumbCache.get(w.hwnd);
+        if (!cached || now - cached.at >= SCENE_THUMB_TTL_MS) {
+          refreshedOne = true;
+          const thumb = card.querySelector(".sc-thumb");
+          invoke("capture_window_thumb", { hwnd: w.hwnd, maxW: 210 }).then((b64) => {
+            const safeSrc = sanitizeImageDataUrl(b64);
+            if (safeSrc) {
+              sceneThumbCache.set(w.hwnd, { src: safeSrc, at: Date.now() });
+              if (!isDesktopPaused) setSceneThumbContent(thumb, w.app_name, safeSrc);
+            }
+          }).catch(() => {});
+        }
+      });
+      return;
+    }
+
+    lastSceneSig = sig;
+    cardsEl.innerHTML = "";
+    sceneWindows.forEach((w) => {
+      const card = document.createElement("div");
+      card.className = "sc-card" + (w.is_foreground ? " fg" : "");
+      card.title = `${w.title || w.app_name}\n• Bấm: Chuyển sang cửa sổ\n• Shift + Bấm: Gom cùng nhóm ứng dụng`;
+      const thumb = document.createElement("div");
+      thumb.className = "sc-thumb";
+      thumb.textContent = w.app_name || "";
+      const lbl = document.createElement("div");
+      lbl.className = "sc-label";
+      lbl.textContent = w.app_name || w.title || "App";
+      card.append(thumb, lbl);
+
+      const cached = sceneThumbCache.get(w.hwnd);
+      if (cached?.src) {
+        setSceneThumbContent(thumb, w.app_name, cached.src);
       }
-    }).catch(() => {});
+      if (!cached || now - cached.at >= SCENE_THUMB_TTL_MS) {
+        invoke("capture_window_thumb", { hwnd: w.hwnd, maxW: 210 }).then((b64) => {
+          const safeSrc = sanitizeImageDataUrl(b64);
+          if (safeSrc) {
+            sceneThumbCache.set(w.hwnd, { src: safeSrc, at: Date.now() });
+            if (!isDesktopPaused) setSceneThumbContent(thumb, w.app_name, safeSrc);
+          }
+        }).catch(() => {});
+      }
 
-    card.addEventListener("click", async (e) => {
-      await invoke("scene_focus_window", { hwnd: w.hwnd, group: !!e.shiftKey }).catch(() => {});
-      setTimeout(refreshSceneStrip, 180);
+      card.addEventListener("click", async (e) => {
+        await invoke("scene_focus_window", { hwnd: w.hwnd, group: !!e.shiftKey }).catch(() => {});
+        setTimeout(refreshSceneStrip, 180);
+      });
+      cardsEl.appendChild(card);
     });
-    cardsEl.appendChild(card);
-  });
-  scheduleSyncRects();
+    scheduleSyncRects();
+  } finally {
+    sceneRefreshing = false;
+  }
 }
 
 function syncScenePolling() {
@@ -6566,6 +6747,8 @@ function syncScenePolling() {
     const cardsEl = document.getElementById("sceneCards");
     if (cardsEl) cardsEl.innerHTML = "";
     sceneWindows = [];
+    lastSceneSig = "";
+    sceneThumbCache.clear();
   } else if (!sceneTimer) {
     refreshSceneStrip();
     sceneTimer = setInterval(refreshSceneStrip, 1800);
@@ -6787,6 +6970,21 @@ listen("island-brightness", (e) => {
   loadedWidgetSources.brightness = true;
   if (!getWidgetDataNeeds().brightness) return;
   syncCtrlWidgetsInPlace("bright");
+}).catch(() => {});
+
+listen("island-google-tasks-auth", (e) => {
+  const st = e?.payload;
+  if (!st || typeof st !== "object") return;
+  widgetGoogleTasksStatus = {
+    connected: !!st.connected,
+    email: String(st.email || ""),
+    last_sync: String(st.last_sync || "")
+  };
+  loadedWidgetGoogleTasksStatus = true;
+  refreshOpenGtasksInfoBoxes();
+  if (viewMode === "widgets" && widgetsCanvas && widgetsCanvas.children.length > 0) {
+    updateWidgetsTick("tasks");
+  }
 }).catch(() => {});
 
 listen("island-file-changed", async (e) => {
@@ -7144,6 +7342,37 @@ async function persistWidgetTodosAndSync(deletedGoogleIds = []) {
     reloadFromDisk: true,
     ...(delIds.length ? { deletedGoogleIds: delIds } : {})
   }).catch(() => {});
+}
+
+async function persistLinkedGlassNoteToTodos(w, val) {
+  if (!w) return;
+  const trimmed = String(val || "").trim();
+  const tidx = window.LiquidWidgets?.findLinkedNoteTaskIndex?.(w, widgetTodos) ?? -1;
+  if (tidx >= 0 && widgetTodos[tidx]) {
+    widgetTodos[tidx].notes = trimmed || null;
+    widgetTodos[tidx].local_dirty = true;
+    if (widgetTodos[tidx].google_id && w.opts?.linkedTaskGoogleId !== widgetTodos[tidx].google_id) {
+      if (!w.opts || typeof w.opts !== "object") w.opts = {};
+      w.opts.linkedTaskGoogleId = widgetTodos[tidx].google_id;
+      saveWidgetsData();
+    }
+  } else if (trimmed) {
+    widgetTodos.unshift({
+      text: window.LiquidWidgets?.getLinkedNoteTaskTitle?.(w) || "Ghi chú nhanh",
+      done: false,
+      notes: trimmed,
+      local_dirty: true
+    });
+  } else {
+    widgetNotes.status[w.id] = "";
+    updateWidgetsTick("tasks");
+    return;
+  }
+  widgetNotes.status[w.id] = "Đang lưu…";
+  updateWidgetsTick("tasks");
+  await persistWidgetTodosAndSync();
+  widgetNotes.status[w.id] = "Đã lưu";
+  updateWidgetsTick("tasks");
 }
 
 function closeTaskEditorModal() {

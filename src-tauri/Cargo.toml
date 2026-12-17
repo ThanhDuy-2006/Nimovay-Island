@@ -1,6 +1,6 @@
 [package]
 name = "island"
-version = "1.0.1"
+version = "1.0.2"
 description = "Nimovay cho Windows"
 authors = ["Nimovay"]
 edition = "2024"
@@ -44,6 +44,7 @@ webview2-com = "0.39.1"
 winreg = "0.56"
 windows = { version = "0.62.2", features = [
     "ApplicationModel_Appointments",
+    "Data_Pdf",
     "Devices_Bluetooth",
     "Devices_Enumeration",
     "Devices_Radios",
@@ -51,6 +52,8 @@ windows = { version = "0.62.2", features = [
     "Foundation_Collections",
     "Media",
     "Media_Control",
+    "Media_MediaProperties",
+    "Media_Transcoding",
     "Networking_Connectivity",
     "Storage",
     "Storage_Streams",
@@ -69,6 +72,7 @@ windows = { version = "0.62.2", features = [
     "Win32_Media_MediaFoundation",
     "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_WiFi",
+    "Win32_Storage_FileSystem",
     "Win32_Storage_Xps",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
@@ -80,6 +84,8 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Power",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_System_Variant",

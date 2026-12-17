@@ -84,10 +84,18 @@ let musicAppearance={tone:'auto',accent:'auto'};
 try{const saved=JSON.parse(localStorage.getItem('nimovay.music.appearance')||'{}');if(['auto','midnight','graphite','ink'].includes(saved.tone))musicAppearance.tone=saved.tone;if(['auto','cyan','violet','orange','pink'].includes(saved.accent))musicAppearance.accent=saved.accent;}catch{}
 function saveMusicAppearance(){document.body.dataset.musicTone=musicAppearance.tone;document.body.dataset.musicAccent=musicAppearance.accent;try{localStorage.setItem('nimovay.music.appearance',JSON.stringify(musicAppearance));}catch{}}
 saveMusicAppearance();
-$('navAudio').replaceChildren(icon('sliders'),document.createTextNode('Cài đặt'));$('navAudio').onclick=()=>openMusicSettings();
+$('navAudio').replaceChildren(icon('sliders'),document.createTextNode('Cài đặt âm nhạc'));$('navAudio').onclick=()=>openMusicSettings();
 const quickAudio=element('aside','quick-audio');quickAudio.id='quickAudio';quickAudio.hidden=true;quickAudio.setAttribute('aria-label','Điều chỉnh âm thanh nhanh');
 document.querySelector('.app').append(quickAudio);
 const quickButton=button('Điều chỉnh âm thanh nhanh','sliders',()=>{const open=quickAudio.hidden;quickAudio.hidden=!open;quickButton.setAttribute('aria-expanded',String(open));if(open){toggleQueue(false);renderQuickAudio();quickAudio.classList.remove('is-open');requestAnimationFrame(()=>quickAudio.classList.add('is-open'));}else{quickAudio.classList.remove('is-open');}},'icon-button');quickButton.id='quickAudioButton';quickButton.setAttribute('aria-controls','quickAudio');quickButton.setAttribute('aria-expanded','false');$('openEq').before(quickButton);$('openEq').replaceChildren(document.createTextNode('EQ'));
+// Visible labels keep the main tools discoverable without hovering.
+for(const [id,label] of [['newPlaylist','Tạo playlist'],['toggleQueue','Hàng đợi'],['quickLyricsBtn','Lời bài hát'],['openNowPlaying','Đang phát'],['quickAudioButton','Âm thanh']]){
+  const control=$(id);control.classList.add('labeled-control');control.append(element('span','control-label',label));
+}
+for(const [id,label] of [['shuffle','Trộn'],['previous','Trước'],['next','Sau'],['repeat','Lặp']]){
+  $(id).append(element('span','transport-label',label));
+}
+document.querySelector('.volume').prepend(element('span','volume-label','Âm lượng'));
 function closeQuickAudio(){quickAudio.classList.remove('is-open');quickAudio.hidden=true;quickButton.setAttribute('aria-expanded','false');}
 function renderQuickAudio(){
   quickAudio.replaceChildren();
@@ -112,7 +120,7 @@ document.addEventListener('pointerdown',e=>{if(!quickAudio.hidden&&!quickAudio.c
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!quickAudio.hidden){closeQuickAudio();quickButton.focus();}});
 const shuffle=button('Phát ngẫu nhiên','shuffle',()=>{const selection=tracks.slice(0,200);for(let i=selection.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[selection[i],selection[j]]=[selection[j],selection[i]];}if(selection[0])fire('play',{trackId:selection[0].id,ids:selection.map(t=>t.id)});},'secondary');shuffle.id='shuffleAll';$('playAll').after(shuffle);
 const favoriteSearch=element('input','favorite-search');favoriteSearch.id='favoriteSearch';favoriteSearch.type='search';favoriteSearch.placeholder='Lọc bài hát yêu thích…';favoriteSearch.setAttribute('aria-label','Lọc bài hát yêu thích');favoriteSearch.maxLength=120;$('favoriteFilters').append(favoriteSearch);
-favoriteSearch.oninput=()=>{const value=favoriteSearch.value.trim().toLocaleLowerCase('vi');$('results').querySelectorAll('.track-row').forEach(row=>row.hidden=!!value&&!row.textContent.toLocaleLowerCase('vi').includes(value));};
+favoriteSearch.oninput=()=>{const value=favoriteSearch.value.trim().toLocaleLowerCase('vi');$('results').querySelectorAll('.track-row').forEach(row=>row.hidden=!!value&&!row.querySelector('.track-meta').textContent.toLocaleLowerCase('vi').includes(value));};
 // Filtering follows library refreshes without adding a polling timer.
 new MutationObserver(()=>{if(view==='favorites'&&favoriteSearch.value)favoriteSearch.oninput();}).observe($('results'),{childList:true});
 const returnBrowse=button('Trở về thư viện','arrowLeft',()=>musicSettingsPrevious==='artist'?window.openMusicArtist(currentPlaylist):navigate(musicSettingsPrevious==='local_playlist'?'collections':musicSettingsPrevious),'icon-button');returnBrowse.classList.add('ms-back');musicSettings.querySelector('.ms-heading').prepend(returnBrowse);

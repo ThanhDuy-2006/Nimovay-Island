@@ -2,7 +2,8 @@ use serde::Serialize;
 use std::mem::ManuallyDrop;
 use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use windows::core::{w, BOOL, BSTR, GUID, HSTRING, PCWSTR};
 use windows::Win32::Devices::Display::{
     DestroyPhysicalMonitor, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
@@ -1533,6 +1534,386 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
 
 // Legacy check_app_update đã được thay thế bởi island_updater::check_app_update_async.
 
+// ============================================================
+// KEEP AWAKE (GIỮ MÀN HÌNH LUÔN SÁNG / KHÔNG NGỦ)
+// ============================================================
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct KeepAwakeStatus {
+    pub enabled: bool,
+    pub active: bool,
+    pub mode: String,
+    pub duration_mins: u32,
+    pub remaining_secs: Option<u64>,
+    pub pause_on_low_battery: bool,
+    pub paused_reason: String,
+}
+
+#[derive(Clone, Debug)]
+struct KeepAwakeInternal {
+    enabled: bool,
+    mode: String,
+    duration_mins: u32,
+    expires_at_ms: Option<u64>,
+    pause_on_low_battery: bool,
+    paused_reason: String,
+    shutdown: bool,
+}
+
+impl Default for KeepAwakeInternal {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: "display".to_string(),
+            duration_mins: 0,
+            expires_at_ms: None,
+            pause_on_low_battery: true,
+            paused_reason: String::new(),
+            shutdown: false,
+        }
+    }
+}
+
+pub fn normalize_keep_awake_mode(mode: &str) -> &'static str {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "system" | "away" => "system",
+        _ => "display",
+    }
+}
+
+pub fn clamp_keep_awake_duration(mins: u32) -> u32 {
+    mins.min(1440)
+}
+
+fn compute_keep_awake_flags(
+    active: bool,
+    mode: &str,
+) -> windows::Win32::System::Power::EXECUTION_STATE {
+    use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
+    if !active {
+        ES_CONTINUOUS
+    } else if normalize_keep_awake_mode(mode) == "system" {
+        ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    } else {
+        ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+    }
+}
+
+fn should_pause_keep_awake_for_battery(
+    pause_on_low_battery: bool,
+    on_ac: bool,
+    battery_pct: u8,
+) -> bool {
+    pause_on_low_battery && !on_ac && battery_pct <= 20
+}
+
+fn compute_keep_awake_remaining(expires_at_ms: Option<u64>, now_ms: u64) -> (bool, Option<u64>) {
+    match expires_at_ms {
+        None => (false, None),
+        Some(exp) if now_ms >= exp => (true, Some(0)),
+        Some(exp) => {
+            let rem_ms = exp.saturating_sub(now_ms);
+            (false, Some(rem_ms.div_ceil(1000)))
+        }
+    }
+}
+
+fn keep_awake_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn check_low_battery_unplugged() -> bool {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut sps = SYSTEM_POWER_STATUS::default();
+    if unsafe { GetSystemPowerStatus(&mut sps) }.is_ok() {
+        if sps.BatteryFlag == 128 || sps.ACLineStatus == 1 {
+            return false;
+        }
+        let pct = if sps.BatteryLifePercent <= 100 {
+            sps.BatteryLifePercent
+        } else {
+            100
+        };
+        should_pause_keep_awake_for_battery(true, sps.ACLineStatus == 1, pct)
+    } else {
+        false
+    }
+}
+
+static KEEP_AWAKE_STATE: OnceLock<Arc<(Mutex<KeepAwakeInternal>, Condvar)>> = OnceLock::new();
+static KEEP_AWAKE_WORKER: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+type KeepAwakeCb = Arc<dyn Fn(KeepAwakeStatus) + Send + Sync>;
+static KEEP_AWAKE_LISTENER: OnceLock<Mutex<Option<KeepAwakeCb>>> = OnceLock::new();
+
+fn keep_awake_pair() -> &'static Arc<(Mutex<KeepAwakeInternal>, Condvar)> {
+    KEEP_AWAKE_STATE.get_or_init(|| Arc::new((Mutex::new(KeepAwakeInternal::default()), Condvar::new())))
+}
+
+pub fn set_keep_awake_listener(cb: KeepAwakeCb) {
+    let lock = KEEP_AWAKE_LISTENER.get_or_init(|| Mutex::new(None));
+    if let Ok(mut g) = lock.lock() {
+        *g = Some(cb);
+    }
+}
+
+fn notify_keep_awake_listener(status: &KeepAwakeStatus) {
+    if let Some(lock) = KEEP_AWAKE_LISTENER.get() {
+        let cb = lock.lock().ok().and_then(|g| g.clone());
+        if let Some(f) = cb {
+            f(status.clone());
+        }
+    }
+}
+
+fn snapshot_keep_awake_status(st: &KeepAwakeInternal, now_ms: u64) -> KeepAwakeStatus {
+    let (_, remaining_secs) = if st.enabled {
+        compute_keep_awake_remaining(st.expires_at_ms, now_ms)
+    } else {
+        (false, None)
+    };
+    KeepAwakeStatus {
+        enabled: st.enabled,
+        active: st.enabled && st.paused_reason.is_empty(),
+        mode: st.mode.clone(),
+        duration_mins: st.duration_mins,
+        remaining_secs,
+        pause_on_low_battery: st.pause_on_low_battery,
+        paused_reason: st.paused_reason.clone(),
+    }
+}
+
+fn ensure_keep_awake_worker() {
+    let Ok(mut g) = KEEP_AWAKE_WORKER.lock() else {
+        return;
+    };
+    if g.is_some() {
+        return;
+    }
+    let pair = Arc::clone(keep_awake_pair());
+    let handle = std::thread::Builder::new()
+        .name("island-keep-awake".into())
+        .spawn(move || {
+            use windows::Win32::System::Power::{ES_CONTINUOUS, SetThreadExecutionState};
+            let (lock, cv) = &*pair;
+            let mut last_flags = ES_CONTINUOUS;
+            let mut last_status = KeepAwakeStatus::default();
+            loop {
+                let (snap_for_emit, wait_dur, need_emit) = {
+                    let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if st.shutdown {
+                            unsafe {
+                                let _ = SetThreadExecutionState(ES_CONTINUOUS);
+                            }
+                            return;
+                        }
+                        if !st.enabled {
+                            if last_flags != ES_CONTINUOUS {
+                                unsafe {
+                                    let _ = SetThreadExecutionState(ES_CONTINUOUS);
+                                }
+                                last_flags = ES_CONTINUOUS;
+                            }
+                            st.paused_reason.clear();
+                            let cur = snapshot_keep_awake_status(&st, keep_awake_now_ms());
+                            last_status = cur;
+                            st = cv.wait(st).unwrap_or_else(|e| e.into_inner());
+                            continue;
+                        }
+                        let now_ms = keep_awake_now_ms();
+                        let (expired, _) = compute_keep_awake_remaining(st.expires_at_ms, now_ms);
+                        if expired {
+                            st.enabled = false;
+                            st.expires_at_ms = None;
+                            st.paused_reason.clear();
+                            if last_flags != ES_CONTINUOUS {
+                                unsafe {
+                                    let _ = SetThreadExecutionState(ES_CONTINUOUS);
+                                }
+                                last_flags = ES_CONTINUOUS;
+                            }
+                            let cur = snapshot_keep_awake_status(&st, now_ms);
+                            let changed = cur != last_status;
+                            last_status = cur.clone();
+                            break (cur, Duration::from_secs(0), changed);
+                        }
+
+                        let low_bat = st.pause_on_low_battery && check_low_battery_unplugged();
+                        st.paused_reason = if low_bat {
+                            "low_battery".to_string()
+                        } else {
+                            String::new()
+                        };
+                        let active = st.enabled && !low_bat;
+                        let next_flags = compute_keep_awake_flags(active, &st.mode);
+                        unsafe {
+                            let _ = SetThreadExecutionState(next_flags);
+                        }
+                        last_flags = next_flags;
+
+                        let cur = snapshot_keep_awake_status(&st, now_ms);
+                        let changed = cur != last_status;
+                        last_status = cur.clone();
+
+                        let timeout = match st.expires_at_ms {
+                            Some(exp) => {
+                                let rem = exp.saturating_sub(now_ms).max(200);
+                                Duration::from_millis(rem.min(15_000))
+                            }
+                            None if st.pause_on_low_battery => Duration::from_secs(30),
+                            None => Duration::from_secs(60),
+                        };
+                        break (cur, timeout, changed);
+                    }
+                };
+
+                if need_emit {
+                    notify_keep_awake_listener(&snap_for_emit);
+                }
+
+                if wait_dur.as_millis() > 0 {
+                    let st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if st.enabled && !st.shutdown {
+                        let _ = cv.wait_timeout(st, wait_dur);
+                    }
+                }
+            }
+        });
+    if let Ok(h) = handle {
+        *g = Some(h);
+    }
+}
+
+pub fn get_keep_awake_status() -> KeepAwakeStatus {
+    let pair = keep_awake_pair();
+    let (lock, _) = &**pair;
+    let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let now_ms = keep_awake_now_ms();
+    if st.enabled {
+        let (expired, _) = compute_keep_awake_remaining(st.expires_at_ms, now_ms);
+        if expired {
+            st.enabled = false;
+            st.expires_at_ms = None;
+            st.paused_reason.clear();
+        } else if st.pause_on_low_battery && check_low_battery_unplugged() {
+            st.paused_reason = "low_battery".to_string();
+        } else {
+            st.paused_reason.clear();
+        }
+    }
+    snapshot_keep_awake_status(&st, now_ms)
+}
+
+pub fn set_keep_awake(
+    enabled: bool,
+    mode: &str,
+    duration_mins: u32,
+    pause_on_low_battery: bool,
+) -> KeepAwakeStatus {
+    let norm_mode = normalize_keep_awake_mode(mode).to_string();
+    let norm_dur = clamp_keep_awake_duration(duration_mins);
+    if enabled {
+        ensure_keep_awake_worker();
+    }
+    let pair = keep_awake_pair();
+    let (lock, cv) = &**pair;
+    let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let now_ms = keep_awake_now_ms();
+    st.enabled = enabled;
+    st.mode = norm_mode;
+    st.duration_mins = norm_dur;
+    st.pause_on_low_battery = pause_on_low_battery;
+    st.expires_at_ms = if enabled && norm_dur > 0 {
+        Some(now_ms.saturating_add(u64::from(norm_dur) * 60_000))
+    } else {
+        None
+    };
+    st.paused_reason = if enabled && pause_on_low_battery && check_low_battery_unplugged() {
+        "low_battery".to_string()
+    } else {
+        String::new()
+    };
+    let flags = compute_keep_awake_flags(enabled && st.paused_reason.is_empty(), &st.mode);
+    unsafe {
+        let _ = windows::Win32::System::Power::SetThreadExecutionState(flags);
+    }
+    let snap = snapshot_keep_awake_status(&st, now_ms);
+    cv.notify_all();
+    snap
+}
+
+pub fn toggle_keep_awake() -> KeepAwakeStatus {
+    let (next_enabled, mode, dur, low_bat) = {
+        let pair = keep_awake_pair();
+        let (lock, _) = &**pair;
+        let st = lock.lock().unwrap_or_else(|e| e.into_inner());
+        (!st.enabled, st.mode.clone(), st.duration_mins, st.pause_on_low_battery)
+    };
+    set_keep_awake(next_enabled, &mode, dur, low_bat)
+}
+
+pub fn sync_keep_awake_prefs(
+    mode: &str,
+    duration_mins: u32,
+    pause_on_low_battery: bool,
+) -> KeepAwakeStatus {
+    let norm_mode = normalize_keep_awake_mode(mode).to_string();
+    let norm_dur = clamp_keep_awake_duration(duration_mins);
+    let pair = keep_awake_pair();
+    let (lock, cv) = &**pair;
+    let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let now_ms = keep_awake_now_ms();
+    let dur_changed = st.duration_mins != norm_dur;
+    st.mode = norm_mode;
+    st.duration_mins = norm_dur;
+    st.pause_on_low_battery = pause_on_low_battery;
+    if st.enabled {
+        if dur_changed {
+            st.expires_at_ms = if norm_dur > 0 {
+                Some(now_ms.saturating_add(u64::from(norm_dur) * 60_000))
+            } else {
+                None
+            };
+        }
+        st.paused_reason = if pause_on_low_battery && check_low_battery_unplugged() {
+            "low_battery".to_string()
+        } else {
+            String::new()
+        };
+        let flags = compute_keep_awake_flags(st.paused_reason.is_empty(), &st.mode);
+        unsafe {
+            let _ = windows::Win32::System::Power::SetThreadExecutionState(flags);
+        }
+        cv.notify_all();
+    }
+    snapshot_keep_awake_status(&st, now_ms)
+}
+
+pub fn shutdown_keep_awake() {
+    if let Some(pair) = KEEP_AWAKE_STATE.get() {
+        let (lock, cv) = &**pair;
+        if let Ok(mut st) = lock.lock() {
+            st.shutdown = true;
+            st.enabled = false;
+            st.expires_at_ms = None;
+            st.paused_reason.clear();
+            cv.notify_all();
+        }
+    }
+    if let Ok(mut g) = KEEP_AWAKE_WORKER.lock() {
+        if let Some(h) = g.take() {
+            let _ = h.join();
+        }
+    }
+    unsafe {
+        let _ = windows::Win32::System::Power::SetThreadExecutionState(
+            windows::Win32::System::Power::ES_CONTINUOUS,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1604,5 +1985,45 @@ mod tests {
         assert!(!is_allowed_ms_settings_uri("ms-settings:evil"));
         assert!(!is_allowed_ms_settings_uri("cmd.exe"));
         assert!(!is_allowed_ms_settings_uri(""));
+    }
+
+    #[test]
+    fn keep_awake_mode_flags_battery_and_expiry_logic() {
+        use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
+
+        assert_eq!(normalize_keep_awake_mode("system"), "system");
+        assert_eq!(normalize_keep_awake_mode("AWAY"), "system");
+        assert_eq!(normalize_keep_awake_mode("display"), "display");
+        assert_eq!(normalize_keep_awake_mode("anything"), "display");
+
+        assert_eq!(clamp_keep_awake_duration(0), 0);
+        assert_eq!(clamp_keep_awake_duration(60), 60);
+        assert_eq!(clamp_keep_awake_duration(9999), 1440);
+
+        assert_eq!(compute_keep_awake_flags(false, "display"), ES_CONTINUOUS);
+        assert_eq!(
+            compute_keep_awake_flags(true, "system"),
+            ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+        );
+        assert_eq!(
+            compute_keep_awake_flags(true, "display"),
+            ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+        );
+
+        assert!(should_pause_keep_awake_for_battery(true, false, 15));
+        assert!(should_pause_keep_awake_for_battery(true, false, 20));
+        assert!(!should_pause_keep_awake_for_battery(true, false, 21));
+        assert!(!should_pause_keep_awake_for_battery(true, true, 10));
+        assert!(!should_pause_keep_awake_for_battery(false, false, 5));
+
+        assert_eq!(compute_keep_awake_remaining(None, 5_000), (false, None));
+        assert_eq!(
+            compute_keep_awake_remaining(Some(10_500), 10_000),
+            (false, Some(1))
+        );
+        assert_eq!(
+            compute_keep_awake_remaining(Some(10_000), 10_000),
+            (true, Some(0))
+        );
     }
 }

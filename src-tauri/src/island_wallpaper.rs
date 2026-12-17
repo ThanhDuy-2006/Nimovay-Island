@@ -65,6 +65,9 @@ use windows::Win32::System::RemoteDesktop::{
 };
 #[cfg(test)]
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
     DesktopWallpaper, FileOpenDialog, IDesktopWallpaper, IFileOpenDialog, IShellItem,
@@ -145,6 +148,22 @@ impl WallpaperFitMode {
 }
 
 static HIGHRES_TIMER_REFCOUNT: Mutex<usize> = Mutex::new(0);
+static HIGH_SYSTEM_LOAD: AtomicBool = AtomicBool::new(false);
+
+pub fn set_high_system_load(high: bool) {
+    HIGH_SYSTEM_LOAD.store(high, Ordering::Relaxed);
+}
+
+fn compute_video_poll_sleep_ms(avg_interval_ms: f64, since_last_frame_ms: f64, high_load: bool) -> u64 {
+    if avg_interval_ms >= 12.0 {
+        let rem = (avg_interval_ms - since_last_frame_ms).max(0.0);
+        if rem > 10.0 {
+            let max_sleep = if high_load { 16 } else { 12 };
+            return ((rem * 0.6) as u64).clamp(4, max_sleep);
+        }
+    }
+    if high_load { 8 } else { 4 }
+}
 
 fn highres_timer_acquire() {
     if let Ok(mut cnt) = HIGHRES_TIMER_REFCOUNT.lock() {
@@ -1569,6 +1588,7 @@ struct SharedDecoderState {
     loop_count: u64,
     active_consumers: usize,
     first_frame_ready: bool,
+    duration_secs: f64,
     fatal_error: Option<String>,
     stop: bool,
     #[cfg_attr(not(test), allow(dead_code))]
@@ -1817,6 +1837,7 @@ impl SharedVideoDecoder {
                 loop_count: 0,
                 active_consumers: 0,
                 first_frame_ready: false,
+                duration_secs: 0.0,
                 fatal_error: None,
                 stop: false,
                 frames_decoded: 0,
@@ -1844,6 +1865,10 @@ impl SharedVideoDecoder {
 }
 
 fn run_shared_decoder_loop(core: &Arc<SharedDecoderCore>, setup: MfMediaEngineSetup) {
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+    core.state.lock().unwrap_or_else(|e| e.into_inner()).duration_secs = unsafe { setup.engine.GetDuration() };
     let mut timer_guard = HighResTimerGuard::new(false);
     let mut is_playing = false;
     let mut last_pts: Option<i64> = None;
@@ -1997,7 +2022,20 @@ fn run_shared_decoder_loop(core: &Arc<SharedDecoderCore>, setup: MfMediaEngineSe
         }
 
         if !decoded_frame {
-            std::thread::sleep(Duration::from_millis(4));
+            let avg_ms = if interval_count > 0 {
+                interval_sum_ms / (interval_count as f64)
+            } else {
+                0.0
+            };
+            let since_ms = last_decode_at
+                .map(|t| t.elapsed().as_secs_f64() * 1000.0)
+                .unwrap_or(0.0);
+            let sleep_ms = compute_video_poll_sleep_ms(
+                avg_ms,
+                since_ms,
+                HIGH_SYSTEM_LOAD.load(Ordering::Relaxed),
+            );
+            std::thread::sleep(Duration::from_millis(sleep_ms));
         }
     }
 
@@ -2061,9 +2099,28 @@ struct MonitorBlitter {
     native_size: (u32, u32),
     fit_mode: WallpaperFitMode,
     vp_state: Option<VideoProcessorBlitState>,
+    seam_vp: Option<VideoProcessorBlitState>,
+    seam_cache: Option<(ID3D11Texture2D, ID3D11VideoProcessorInputView)>,
+    seam_cache_ready: bool,
+    seam_started: Option<Instant>,
+    last_loop_count: u64,
+}
+
+fn loop_seam_alpha(elapsed: Duration) -> f32 {
+    (0.25 + 0.75 * elapsed.as_secs_f32() / 0.160).min(1.0)
+}
+
+fn capture_loop_tail(pts: Option<i64>, duration_secs: f64) -> bool {
+    duration_secs.is_finite() && duration_secs > 0.400
+        && pts.is_some_and(|p| p >= 0 && (p as f64 / 10_000_000.0) >= duration_secs - 0.400)
 }
 
 impl MonitorBlitter {
+    fn reset_after_pause(&mut self, loop_count: u64) {
+        self.seam_cache_ready = false;
+        self.seam_started = None;
+        self.last_loop_count = loop_count;
+    }
     fn is_fast_copy(
         native_size: (u32, u32),
         out_size: (u32, u32),
@@ -2244,10 +2301,34 @@ impl MonitorBlitter {
                 fit_mode,
             )?)
         };
+        // Optional: unsupported drivers retain the native copy/scaling path.
+        let seam_vp = Self::build_vp_state(shared_device, textures, native_size, out_size, fit_mode).ok();
+        let seam_cache = seam_vp.as_ref().and_then(|vp| unsafe {
+            let mut caps = windows::Win32::Graphics::Direct3D11::D3D11_VIDEO_PROCESSOR_CAPS::default();
+            vp.vp_enum.GetVideoProcessorCaps(&mut caps).ok()?;
+            if caps.MaxInputStreams < 2 || caps.MaxStreamStates < 2
+                || caps.FeatureCaps & windows::Win32::Graphics::Direct3D11::D3D11_VIDEO_PROCESSOR_FEATURE_CAPS_ALPHA_STREAM.0 as u32 == 0 {
+                return None;
+            }
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            textures[0].GetDesc(&mut desc);
+            let mut tex = None;
+            shared_device.device.CreateTexture2D(&desc, None, Some(&mut tex)).ok()?;
+            let tex = tex?;
+            let desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
+                FourCC: 0, ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
+                Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
+                    Texture2D: D3D11_TEX2D_VPIV { MipSlice: 0, ArraySlice: 0 },
+                },
+            };
+            let mut view = None;
+            vp.video_device.CreateVideoProcessorInputView(&tex, &vp.vp_enum, &desc, Some(&mut view)).ok()?;
+            Some((tex, view?))
+        });
         Ok(Self {
-            native_size,
-            fit_mode,
-            vp_state,
+            native_size, fit_mode, vp_state,
+            seam_vp: if seam_cache.is_some() { seam_vp } else { None },
+            seam_cache, seam_cache_ready: false, seam_started: None, last_loop_count: 0,
         })
     }
 
@@ -2260,9 +2341,8 @@ impl MonitorBlitter {
     }
 
     fn clear_output_views(&mut self) {
-        if let Some(ref mut vp_state) = self.vp_state {
-            vp_state.output_views.clear();
-        }
+        if let Some(ref mut vp_state) = self.vp_state { vp_state.output_views.clear(); }
+        if let Some(ref mut vp_state) = self.seam_vp { vp_state.output_views.clear(); }
     }
 
     fn reconfigure(
@@ -2271,18 +2351,7 @@ impl MonitorBlitter {
         textures: &[ID3D11Texture2D; 2],
         out_size: (u32, u32),
     ) -> Result<(), String> {
-        self.clear_output_views();
-        if Self::is_fast_copy(self.native_size, out_size, self.fit_mode) {
-            self.vp_state = None;
-        } else {
-            self.vp_state = Some(Self::build_vp_state(
-                shared_device,
-                textures,
-                self.native_size,
-                out_size,
-                self.fit_mode,
-            )?);
-        }
+        *self = Self::new(shared_device, self.native_size, out_size, self.fit_mode, textures)?;
         Ok(())
     }
 
@@ -2292,8 +2361,18 @@ impl MonitorBlitter {
         src_tex: &ID3D11Texture2D,
         read_idx: usize,
         dst_tex: &ID3D11Texture2D,
+        loop_count: u64,
+        capture_tail: bool,
     ) -> Result<(), String> {
-        if let Some(ref mut vp_state) = self.vp_state {
+        if loop_count > self.last_loop_count && self.seam_cache_ready {
+            self.seam_started = Some(Instant::now());
+        }
+        self.last_loop_count = loop_count;
+        let alpha = self.seam_started.map(|t| loop_seam_alpha(t.elapsed())).unwrap_or(1.0);
+        if alpha >= 1.0 { self.seam_started = None; }
+        let blending = alpha < 1.0 && self.seam_vp.is_some();
+        let vp_state = if blending { &mut self.seam_vp } else { &mut self.vp_state };
+        if let Some(vp_state) = vp_state {
             let output_view = if let Some((_, ov)) = vp_state
                 .output_views
                 .iter()
@@ -2309,15 +2388,21 @@ impl MonitorBlitter {
                 };
                 let mut ov_opt: Option<ID3D11VideoProcessorOutputView> = None;
                 let dst_res: &ID3D11Resource = dst_tex;
-                unsafe {
+                let creation = unsafe {
                     vp_state.video_device.CreateVideoProcessorOutputView(
                         dst_res,
                         &vp_state.vp_enum,
                         &pov_desc,
                         Some(&mut ov_opt),
                     )
+                };
+                if creation.is_err() && blending {
+                    self.seam_vp = None;
+                    self.seam_cache = None;
+                    self.seam_started = None;
+                    return self.blit_locked(ctx, src_tex, read_idx, dst_tex, loop_count, false);
                 }
-                .map_err(|e| format!("CreateVideoProcessorOutputView failed: {}", e))?;
+                creation.map_err(|e| format!("CreateVideoProcessorOutputView failed: {}", e))?;
                 let ov =
                     ov_opt.ok_or_else(|| "ID3D11VideoProcessorOutputView is null".to_string())?;
                 if vp_state.output_views.len() >= 4 {
@@ -2341,21 +2426,54 @@ impl MonitorBlitter {
                 ppPastSurfacesRight: std::ptr::null_mut(),
                 pInputSurfaceRight: std::mem::ManuallyDrop::new(None),
                 ppFutureSurfacesRight: std::ptr::null_mut(),
-            }];
+            }, D3D11_VIDEO_PROCESSOR_STREAM::default()];
+            if blending {
+                // Stream 0 is the frozen tail; stream 1 fades in live video.
+                streams.swap(0, 1);
+                let cached = self.seam_cache.as_ref().unwrap().1.clone();
+                streams[0].Enable = BOOL(1);
+                streams[0].pInputSurface = std::mem::ManuallyDrop::new(Some(cached));
+                unsafe {
+                    let mut enabled = BOOL(0);
+                    let mut rect = RECT::default();
+                    vp_state.video_context.VideoProcessorGetStreamSourceRect(&vp_state.vp, 0, &mut enabled, &mut rect);
+                    vp_state.video_context.VideoProcessorSetStreamSourceRect(&vp_state.vp, 1, enabled.as_bool(), Some(&rect));
+                    vp_state.video_context.VideoProcessorGetStreamDestRect(&vp_state.vp, 0, &mut enabled, &mut rect);
+                    vp_state.video_context.VideoProcessorSetStreamDestRect(&vp_state.vp, 1, enabled.as_bool(), Some(&rect));
+                    vp_state.video_context.VideoProcessorSetStreamAlpha(&vp_state.vp, 0, false, 1.0);
+                    vp_state.video_context.VideoProcessorSetStreamAlpha(&vp_state.vp, 1, true, alpha);
+                }
+            }
             let blit_res = unsafe {
                 vp_state
                     .video_context
-                    .VideoProcessorBlt(&vp_state.vp, &output_view, 0, &streams)
+                    .VideoProcessorBlt(&vp_state.vp, &output_view, 0, &streams[..if blending { 2 } else { 1 }])
             };
             unsafe {
-                std::mem::ManuallyDrop::drop(&mut streams[0].pInputSurface);
+                for stream in &mut streams { std::mem::ManuallyDrop::drop(&mut stream.pInputSurface); }
             }
-            blit_res.map_err(|e| format!("VideoProcessorBlt failed: {}", e))?;
+            if let Err(err) = blit_res {
+                if blending {
+                    // Disable only the optional effect; retry the original native path.
+                    self.seam_vp = None;
+                    self.seam_cache = None;
+                    self.seam_started = None;
+                    return self.blit_locked(ctx, src_tex, read_idx, dst_tex, loop_count, false);
+                }
+                return Err(format!("VideoProcessorBlt failed: {}", err));
+            }
         } else {
             let dst_res: &ID3D11Resource = dst_tex;
             let src_res: &ID3D11Resource = src_tex;
             unsafe {
                 ctx.CopyResource(dst_res, src_res);
+            }
+        }
+        // A few GPU copies at the tail, rather than throughout every clip.
+        if !blending && capture_tail {
+            if let Some((ref cache, _)) = self.seam_cache {
+                unsafe { ctx.CopyResource(cache, src_tex); }
+                self.seam_cache_ready = true;
             }
         }
         Ok(())
@@ -2975,7 +3093,17 @@ fn run_standalone_video_loop(
             return Err("Video đã mở nhưng không hiển thị được khung hình đầu tiên trên desktop".into());
         }
         if !presented_frame {
-            std::thread::sleep(Duration::from_millis(4));
+            let avg_ms = tracker.avg_ms();
+            let since_ms = tracker
+                .last_present_at
+                .map(|t| t.elapsed().as_secs_f64() * 1000.0)
+                .unwrap_or(0.0);
+            let sleep_ms = compute_video_poll_sleep_ms(
+                avg_ms,
+                since_ms,
+                HIGH_SYSTEM_LOAD.load(Ordering::Relaxed),
+            );
+            std::thread::sleep(Duration::from_millis(sleep_ms));
         }
     }
 
@@ -3017,6 +3145,9 @@ fn run_video_wallpaper_worker(
         }
     }
     let _done_guard = WorkerDoneGuard(done_signal);
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
 
     let mut cur_x = monitor_x;
     let mut cur_y = monitor_y;
@@ -3251,7 +3382,7 @@ fn run_video_wallpaper_worker(
             }
             lease.set_active(true);
 
-            let (cur_seq, read_idx, cur_loop_count, first_ready, fatal_opt) = {
+            let (cur_seq, read_idx, cur_loop_count, capture_tail, first_ready, fatal_opt) = {
                 let st = decoder.state.lock().unwrap_or_else(|e| e.into_inner());
                 let guard = if st.frame_seq == last_seq
                     && !force_reblit
@@ -3276,6 +3407,7 @@ fn run_video_wallpaper_worker(
                     guard.frame_seq,
                     guard.published_idx,
                     guard.loop_count,
+                    capture_loop_tail(guard.last_pts, guard.duration_secs),
                     guard.first_frame_ready,
                     guard.fatal_error.clone(),
                 )
@@ -3287,6 +3419,7 @@ fn run_video_wallpaper_worker(
 
             if first_ready && (cur_seq != last_seq || force_reblit) {
                 if was_paused {
+                    blitter.reset_after_pause(cur_loop_count);
                     was_paused = false;
                     tracker.last_present_at = None;
                 } else if last_seq > 0 && cur_seq > last_seq.saturating_add(1) {
@@ -3307,6 +3440,8 @@ fn run_video_wallpaper_worker(
                             &decoder.textures[read_idx],
                             read_idx,
                             &backbuffer,
+                            cur_loop_count,
+                            capture_tail,
                         )
                     })?;
                 }
@@ -3673,6 +3808,9 @@ pub fn start_video_wallpaper_for_monitor(
                 update_monitor_status(&mon_key, fallback_status.clone());
                 fallback_status
             };
+            let fs_handle = Arc::clone(&fullscreen_paused);
+            let wake_handle = Arc::clone(&wake_cv);
+            let mon_status_key = mon_key.clone();
             let replaced = if let Ok(mut guard) = WALLPAPER_ENGINES.lock() {
                 let map = guard.get_or_insert_with(HashMap::new);
                 map.insert(
@@ -3693,6 +3831,25 @@ pub fn start_video_wallpaper_for_monitor(
                 let _ = join.join();
                 return Err("Không thể khóa trạng thái bộ phát video nền".to_string());
             };
+            let fs_latest = is_monitor_fullscreen(&mon_status_key);
+            if fs_latest != fs_now {
+                fs_handle.store(fs_latest, Ordering::Release);
+                notify_engine_wake(&wake_handle);
+                let mut synced = status.clone();
+                synced.playing = !fs_latest && !battery_paused;
+                synced.paused_reason = if fs_latest {
+                    "fullscreen".to_string()
+                } else if battery_paused {
+                    "battery_saver".to_string()
+                } else {
+                    String::new()
+                };
+                update_monitor_status(&mon_status_key, synced.clone());
+                if let Some(old) = replaced {
+                    join_engine_handle(old);
+                }
+                return Ok(synced);
+            }
             if let Some(old) = replaced {
                 join_engine_handle(old);
             }
@@ -4268,7 +4425,7 @@ mod tests {
                             }
                             lease.set_active(true);
 
-                            let (cur_seq, read_idx, first_ready, fatal_opt) = {
+                            let (cur_seq, read_idx, cur_loop_count, capture_tail, first_ready, fatal_opt) = {
                                 let st = decoder.state.lock().unwrap_or_else(|e| e.into_inner());
                                 let guard = if st.frame_seq == last_seq
                                     && st.fatal_error.is_none()
@@ -4291,6 +4448,8 @@ mod tests {
                                 (
                                     guard.frame_seq,
                                     guard.published_idx,
+                                    guard.loop_count,
+                                    capture_loop_tail(guard.last_pts, guard.duration_secs),
                                     guard.first_frame_ready,
                                     guard.fatal_error.clone(),
                                 )
@@ -4301,6 +4460,9 @@ mod tests {
                             }
 
                             if first_ready && cur_seq != last_seq {
+                                if was_paused {
+                                    blitter.reset_after_pause(cur_loop_count);
+                                }
                                 {
                                     let _slot_r = decoder.slot_locks[read_idx]
                                         .read()
@@ -4311,6 +4473,8 @@ mod tests {
                                             &decoder.textures[read_idx],
                                             read_idx,
                                             &target_tex,
+                                            cur_loop_count,
+                                            capture_tail,
                                         )?;
                                         unsafe { ctx.Flush(); }
                                         Ok::<(), String>(())
@@ -4649,6 +4813,154 @@ mod tests {
         assert!(src_fit.is_none());
         assert!(dst_fit.left > 0);
         assert_eq!(dst_fit.right - dst_fit.left, 1920);
+    }
+
+    #[test]
+    fn loop_seam_blend_advances_immediately_and_finishes_without_holding_video() {
+        assert_eq!(loop_seam_alpha(Duration::ZERO), 0.25);
+        assert_eq!(loop_seam_alpha(Duration::from_millis(80)), 0.625);
+        assert_eq!(loop_seam_alpha(Duration::from_millis(160)), 1.0);
+        assert_eq!(loop_seam_alpha(Duration::from_secs(1)), 1.0);
+        assert!(!capture_loop_tail(Some(10_000_000), 8.0));
+        assert!(capture_loop_tail(Some(76_000_000), 8.0));
+        assert!(!capture_loop_tail(None, 8.0));
+        assert!(!capture_loop_tail(Some(79_000_000), f64::NAN));
+        assert!(!capture_loop_tail(Some(79_000_000), 0.0));
+        assert!(!capture_loop_tail(Some(1_000_000), 0.1));
+    }
+
+    #[test]
+    fn paused_consumer_discards_old_loop_snapshot_before_resuming_midclip() {
+        let mut blitter = MonitorBlitter {
+            native_size: (1920, 1080), fit_mode: WallpaperFitMode::Fill,
+            vp_state: None, seam_vp: None, seam_cache: None,
+            seam_cache_ready: true, seam_started: Some(Instant::now()), last_loop_count: 1,
+        };
+        blitter.reset_after_pause(4);
+        assert!(!blitter.seam_cache_ready);
+        assert!(blitter.seam_started.is_none());
+        assert_eq!(blitter.last_loop_count, 4);
+    }
+
+    #[test]
+    #[ignore = "Offscreen real video, GPU readback and loop seam blend (no desktop window)"]
+    fn offscreen_real_video_loop_blend_reduces_source_jump() {
+        use windows::Win32::Graphics::Direct3D11::{D3D11_CPU_ACCESS_READ, D3D11_MAP_READ,
+            D3D11_MAPPED_SUBRESOURCE, D3D11_USAGE_STAGING};
+        fn pixels(ctx: &ID3D11DeviceContext, tex: &ID3D11Texture2D,
+            staging: &ID3D11Texture2D, size: (u32, u32)) -> Vec<u8> {
+            unsafe {
+                ctx.CopyResource(staging, tex);
+                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                ctx.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).unwrap();
+                let mut result = Vec::new();
+                // Sparse readback measures real RGB without copying full-size images to CPU.
+                for y in (0..size.1 as usize).step_by(12) {
+                    for x in (0..size.0 as usize).step_by(12) {
+                        let ptr = (mapped.pData as *const u8).add(y * mapped.RowPitch as usize + x * 4);
+                        result.extend_from_slice(std::slice::from_raw_parts(ptr, 3));
+                    }
+                }
+                ctx.Unmap(staging, 0);
+                result
+            }
+        }
+        fn difference(a: &[u8], b: &[u8]) -> f64 {
+            a.iter().zip(b).map(|(a,b)| (*a as f64 - *b as f64).abs()).sum::<f64>() / a.len() as f64
+        }
+        let path = resolve_sample_user_video("135.mp4").unwrap();
+        let _com = ComGuard::init_apartment().unwrap();
+        unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) }.unwrap();
+        let _mf = MfGuard { active: true };
+        let setup = setup_mf_media_engine(&clean_windows_path_string(&path), None).unwrap();
+        let device = shared_video_device().unwrap();
+        let (mut w, mut h) = (0, 0);
+        unsafe { setup.engine.GetNativeVideoSize(Some(&mut w), Some(&mut h)) }.unwrap();
+        let mut desc = D3D11_TEXTURE2D_DESC {
+            Width: w, Height: h, MipLevels: 1, ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+            ..Default::default()
+        };
+        let make = |desc: &D3D11_TEXTURE2D_DESC| {
+            let mut tex = None;
+            unsafe { device.device.CreateTexture2D(desc, None, Some(&mut tex)) }.unwrap();
+            tex.unwrap()
+        };
+        let textures = [make(&desc), make(&desc)];
+        let output = make(&desc);
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+        let staging = make(&desc);
+        let mut blitter = MonitorBlitter::new(&device, (w,h), (w,h), WallpaperFitMode::Fill, &textures).unwrap();
+        assert!(blitter.seam_cache.is_some(), "This hardware must expose stream alpha for this opt-in test");
+        let duration = unsafe { setup.engine.GetDuration() };
+        assert!(duration.is_finite() && duration > 0.0);
+        let _timer = HighResTimerGuard::new(true);
+        unsafe { setup.engine.Play() }.unwrap();
+        let start = Instant::now();
+        let mut last_pts = None;
+        let mut loops = 0;
+        let mut frames = 0;
+        let mut measured = false;
+        let dst = RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
+        while start.elapsed().as_secs_f64() < duration + 0.8 {
+            pump_win32_messages();
+            if let Ok(pts) = unsafe { setup.engine.OnVideoStreamTick() } {
+                if pts >= 0 && last_pts != Some(pts) {
+                    let wrapped = last_pts.is_some_and(|p| pts + 1_000_000 < p);
+                    if wrapped { loops += 1; }
+                    last_pts = Some(pts);
+                    device.with_context(|_, ctx| {
+                        unsafe { setup.engine.TransferVideoFrame(&textures[0], None, &dst, None) }.unwrap();
+                        blitter.blit_locked(ctx, &textures[0], 0, &output, loops,
+                            capture_loop_tail(Some(pts), duration)).unwrap();
+                        if wrapped {
+                            assert!(blitter.seam_vp.is_some(), "GPU blend must succeed, not silently fall back");
+                            let tail = pixels(ctx, &blitter.seam_cache.as_ref().unwrap().0, &staging, (w,h));
+                            let raw = pixels(ctx, &textures[0], &staging, (w,h));
+                            let blended = pixels(ctx, &output, &staging, (w,h));
+                            let raw_jump = difference(&tail, &raw);
+                            let blended_jump = difference(&tail, &blended);
+                            println!("REAL_LOOP_BLEND raw_jump={raw_jump:.3} blended_jump={blended_jump:.3} ratio={:.3} duration={duration:.3}", blended_jump/raw_jump);
+                            assert!(raw_jump > 1.0, "Fixture must contain a visible source discontinuity");
+                            assert!(blended_jump > raw_jump * 0.10 && blended_jump < raw_jump * 0.45);
+                            measured = true;
+                        }
+                    });
+                    frames += 1;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        println!("REAL_LOOP_BLEND frames={frames} loops={loops} elapsed={:.3}", start.elapsed().as_secs_f64());
+        assert!(measured && loops >= 1);
+        assert!(blitter.seam_started.is_none(), "Blend must finish while decoding continues");
+        // Simulate a driver without optional stream-alpha support: native copy stays exact.
+        blitter.seam_vp = None;
+        blitter.seam_cache = None;
+        device.with_context(|_, ctx| {
+            blitter.blit_locked(ctx, &textures[0], 0, &output, loops + 1, true).unwrap();
+            let raw = pixels(ctx, &textures[0], &staging, (w,h));
+            let native = pixels(ctx, &output, &staging, (w,h));
+            assert_eq!(raw, native, "Unsupported blend must preserve native frame output");
+        });
+    }
+
+    #[test]
+    #[ignore = "Offscreen D3D11 video processor capability probe"]
+    fn probe_offscreen_loop_blend_capabilities() {
+        let _com = ComGuard::init_multithreaded().unwrap();
+        let path = resolve_sample_user_video("135.mp4").unwrap();
+        let decoder = SharedVideoDecoder::acquire(&clean_windows_path_string(&path), None).unwrap();
+        let vp = MonitorBlitter::build_vp_state(decoder.shared_device(), &decoder.textures,
+            decoder.native_size, decoder.native_size, WallpaperFitMode::Fill).unwrap();
+        let mut caps = windows::Win32::Graphics::Direct3D11::D3D11_VIDEO_PROCESSOR_CAPS::default();
+        unsafe { vp.vp_enum.GetVideoProcessorCaps(&mut caps) }.unwrap();
+        println!("LOOP_BLEND_CAPS={caps:?}");
     }
 
     #[test]
@@ -5275,5 +5587,17 @@ mod tests {
             cpu_shared_ms - cpu_indep_ms,
             ((priv_shared_peak as f64) - (priv_indep_peak as f64)) / (1024.0 * 1024.0),
         );
+    }
+
+    #[test]
+    fn adaptive_video_poll_sleep_scales_with_frame_interval_and_load() {
+        assert_eq!(compute_video_poll_sleep_ms(0.0, 0.0, false), 4);
+        assert_eq!(compute_video_poll_sleep_ms(0.0, 0.0, true), 8);
+        // ~24fps (41.6ms interval), 5ms since last frame -> sleeps ~12ms normal / ~16ms high load
+        assert_eq!(compute_video_poll_sleep_ms(41.6, 5.0, false), 12);
+        assert_eq!(compute_video_poll_sleep_ms(41.6, 5.0, true), 16);
+        // Near next frame deadline -> drops back to tight poll (4ms normal / 8ms high load)
+        assert_eq!(compute_video_poll_sleep_ms(41.6, 36.0, false), 4);
+        assert_eq!(compute_video_poll_sleep_ms(41.6, 36.0, true), 8);
     }
 }

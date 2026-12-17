@@ -528,6 +528,8 @@
           </div>
         </div>
         <div class="a sh-corner-tools">
+          <button class="sh-action-btn" id="btnShelfDragMode" title="Chế độ khi kéo tệp ra khỏi Khay: Sao chép (giữ gốc) hoặc Di chuyển">Sao chép</button>
+          <button class="sh-action-btn" id="btnShelfShot" title="Chụp ảnh màn hình: Bấm trái chọn vùng/cửa sổ · Bấm phải chụp toàn màn hình">Chụp</button>
           <button class="sh-action-btn" id="btnShelfAdd" title="Chọn tệp từ máy tính">+ Thêm</button>
           <button class="sh-action-btn sh-clear-btn" id="btnShelfClear" title="Xóa toàn bộ mục trong tab hiện tại">Xóa hết</button>
         </div>
@@ -541,13 +543,15 @@
 
         <div class="a sh-cards-row" id="shelfCardsRow"></div>
 
-        <!-- Thanh thao tác nhanh trên Khay tệp (Gửi ĐT QR, ZIP, Nén/Đổi đuôi ảnh) -->
+        <!-- Thanh thao tác nhanh trên Khay tệp (Gửi ĐT QR, ZIP, Bộ chuyển đổi định dạng offline) -->
         <div class="a sh-quick-bar" id="shelfQuickBar" style="display:none">
           <button type="button" class="sh-qbtn primary" id="btnShelfSendPhone" title="Tạo mã QR tải tệp qua HTTP nội bộ trên Wi-Fi/LAN (không mã hóa)"><svg class="isl-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5" fill="currentColor" fill-opacity="0.14"/><path d="M10 18.5h4"/></svg> Gửi ĐT</button>
           <button type="button" class="sh-qbtn" id="btnShelfZip" title="Nén các tệp trong khay thành file ZIP ngay cạnh tệp gốc"><svg class="isl-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8" fill="currentColor" fill-opacity="0.14"/><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M10 12h4"/></svg> ZIP</button>
-          <button type="button" class="sh-qbtn" id="btnShelfImgHalf" title="Thu nhỏ ảnh trong khay còn 50%"><svg class="isl-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="currentColor" fill-opacity="0.14"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-4.5-4.5L6 20"/></svg> 50%</button>
-          <button type="button" class="sh-qbtn" id="btnShelfImgJpg" title="Chuyển ảnh sang JPG">JPG</button>
-          <button type="button" class="sh-qbtn" id="btnShelfImgPng" title="Chuyển ảnh sang PNG">PNG</button>
+          <div class="sh-convert-chips" id="shelfConvertChips"></div>
+          <div class="sh-convert-prog" id="shelfConvertProgress" style="display:none">
+            <span class="sh-convert-prog-txt" id="shelfConvertProgTxt">Đang chuyển đổi 0%</span>
+            <button type="button" class="sh-qbtn danger" id="btnShelfConvertCancel" title="Dừng chuyển đổi">Hủy</button>
+          </div>
         </div>
 
         <div class="a sh-zone" id="shelfDropZone">
@@ -944,7 +948,7 @@
             <button class="toggle-pill on" id="btnToggleSounds">BẬT</button>
           </div>
           <div class="set-row" style="border-bottom:none;padding-top:4px">
-            <span class="dim" style="font-size:10.5px">Nimovay 1.0.1 · Bảng điều khiển nhanh</span>
+            <span class="dim" style="font-size:10.5px">Nimovay 1.0.2 · Bảng điều khiển nhanh</span>
             <button class="quit-btn" id="btnQuitIsland">Thoát Nimovay</button>
           </div>
         </div>

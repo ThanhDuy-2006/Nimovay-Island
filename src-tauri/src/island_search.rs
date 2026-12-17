@@ -1522,11 +1522,58 @@ fn load_clip_dib_for_copy(id: u64) -> Result<Vec<u8>, String> {
     }
 }
 
-pub fn copy_clipboard_image(id_str: &str) -> Result<(), String> {
+pub(crate) fn export_clip_image_dib(id_str: &str) -> Result<Vec<u8>, String> {
     let id = parse_clip_id(id_str)?;
-    let dib = load_clip_dib_for_copy(id)?;
+    load_clip_dib_for_copy(id)
+}
 
-    let res = unsafe {
+pub(crate) fn dib_from_topdown_bgra(w: u32, h: u32, bgra: &[u8]) -> Vec<u8> {
+    let stride = w as usize * 4;
+    let mut d = Vec::with_capacity(40 + stride * h as usize);
+    d.extend_from_slice(&40u32.to_le_bytes());
+    d.extend_from_slice(&(w as i32).to_le_bytes());
+    d.extend_from_slice(&(h as i32).to_le_bytes());
+    d.extend_from_slice(&1u16.to_le_bytes());
+    d.extend_from_slice(&32u16.to_le_bytes());
+    d.extend_from_slice(&0u32.to_le_bytes());
+    d.extend_from_slice(&((stride * h as usize) as u32).to_le_bytes());
+    d.extend_from_slice(&[0u8; 16]);
+    for row in bgra.chunks_exact(stride).rev() {
+        d.extend_from_slice(row);
+    }
+    d
+}
+
+pub(crate) fn bmp_bytes_from_dib(dib: &[u8]) -> Option<Vec<u8>> {
+    if dib.len() < 40 {
+        return None;
+    }
+    let u32_at = |at: usize| u32::from_le_bytes(dib[at..at + 4].try_into().unwrap_or_default());
+    let header = u32_at(0) as usize;
+    let bits = u16::from_le_bytes([dib[14], dib[15]]) as u32;
+    let compression = u32_at(16);
+    let used = u32_at(32);
+    let palette = if used > 0 {
+        used as usize * 4
+    } else if bits <= 8 {
+        (1usize << bits) * 4
+    } else {
+        0
+    };
+    let masks = if compression == 3 && header == 40 { 12 } else { 0 };
+    let offset = 14usize + header + palette + masks;
+    let total = 14usize + dib.len();
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    out.extend_from_slice(&[0u8; 4]);
+    out.extend_from_slice(&(offset as u32).to_le_bytes());
+    out.extend_from_slice(dib);
+    Some(out)
+}
+
+pub(crate) fn write_dib_to_clipboard(dib: &[u8]) -> Result<(), String> {
+    unsafe {
         let mut out: Result<(), String> = Err("Clipboard đang bận".into());
         for _ in 0..6 {
             if OpenClipboard(None).is_ok() {
@@ -1566,7 +1613,12 @@ pub fn copy_clipboard_image(id_str: &str) -> Result<(), String> {
             std::thread::sleep(Duration::from_millis(12));
         }
         out
-    };
+    }
+}
+
+pub fn copy_clipboard_image(id_str: &str) -> Result<(), String> {
+    let dib = export_clip_image_dib(id_str)?;
+    let res = write_dib_to_clipboard(&dib);
     drop(dib);
     res
 }

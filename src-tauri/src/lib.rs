@@ -34,6 +34,8 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering}
 mod island_audio;
 mod island_calendar;
 mod island_lyrics;
+mod island_preview;
+mod island_tools;
 pub use island_lyrics::{LyricLine, LyricPart, LyricsResponse};
 use island_calendar::{
     calendar_delete_event, calendar_get_state, calendar_resolve_conflict, calendar_upsert_event,
@@ -119,9 +121,13 @@ fn post_sync_tb_hook() {
 static ATOMIC_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static TODO_FILE_LOCK: Mutex<()> = Mutex::new(());
 static WIDGET_FILE_LOCK: Mutex<()> = Mutex::new(());
+static THEME_APPLY_LOCK: Mutex<()> = Mutex::new(());
 static WIDGET_FILE_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static TODO_FILE_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static EXEC_SHORTCUT_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static WIDGET_REPAIR_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static TB_RECONCILE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static THUMB_CAPTURE_SEM: OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = OnceLock::new();
 static AUTHORIZED_USER_PATHS: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
 
 pub(crate) fn constant_time_str_eq(a: &str, b: &str) -> bool {
@@ -439,6 +445,7 @@ pub struct ActiveNotchInfo {
 }
 
 static ACTIVE_NOTCHES: Mutex<Vec<ActiveNotchInfo>> = Mutex::new(Vec::new());
+static DECK_MONITOR_SCOPE: Mutex<String> = Mutex::new(String::new());
 static ALL_MONITORS_MODE: AtomicBool = AtomicBool::new(false);
 static HIDE_FULLSCREEN: AtomicBool = AtomicBool::new(true);
 const WALLPAPER_PAUSE_OFF: u8 = 0;
@@ -856,7 +863,7 @@ fn curl_get(url: &str, referer: Option<&str>) -> Option<String> {
         .arg("-H")
         .arg("Lrclib-Client: Nimovay/1.2")
         .arg("-A")
-        .arg("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Nimovay/1.0.1");
+        .arg("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Nimovay/1.0.2");
     if let Some(r) = referer {
         cmd.arg("-e").arg(r);
     }
@@ -929,6 +936,15 @@ fn zeroize_string(mut s: String) {
         }
     }
     std::hint::black_box(&s);
+}
+
+fn zeroize_bytes(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        unsafe {
+            std::ptr::write_volatile(b, 0u8);
+        }
+    }
+    std::hint::black_box(buf);
 }
 
 pub(crate) fn ensure_window_allowed(label: &str, allowed: &[&str]) -> Result<(), String> {
@@ -2934,6 +2950,48 @@ fn cache_lyrics_response(cache_key: &str, resp: &LyricsResponse) {
     map.insert(cache_key.to_string(), (seq, resp.clone()));
 }
 
+fn lyrics_cache_key(clean_t: &str, clean_a: &str, duration_secs: f64, video_id: Option<&str>) -> String {
+    if let Some(vid) = video_id {
+        format!("ytm:{vid}|{}|{}", clean_t.to_lowercase(), duration_secs.round() as i32)
+    } else {
+        format!(
+            "{}|{}|{}",
+            clean_t.to_lowercase(),
+            clean_a.to_lowercase(),
+            duration_secs.round() as i32
+        )
+    }
+}
+
+fn lyrics_title_is_playlist(title: &str, duration_secs: f64) -> bool {
+    let low_title = title.to_lowercase();
+    duration_secs > 600.0
+        || low_title.contains("playlist")
+        || low_title.contains("tổng hợp")
+        || low_title.contains("bxh ")
+        || low_title.contains("nonstop")
+}
+
+fn lyrics_query_metadata(title: &str, artist: &str) -> (String, String) {
+    if let Some((song, credited_artist)) = title.split_once("-|-") {
+        let credited_artist = strip_brackets_and_noise(credited_artist);
+        if !credited_artist.is_empty() {
+            return (strip_brackets_and_noise(&song.replace('|', " ")), credited_artist);
+        }
+    }
+    let clean_title = strip_brackets_and_noise(title);
+    let clean_artist = strip_brackets_and_noise(artist);
+    if let Some((left, right)) = clean_title.split_once(" - ") {
+        if normalize_for_match(left) == normalize_for_match(&clean_artist) {
+            return (right.to_string(), clean_artist);
+        }
+        if normalize_for_match(right) == normalize_for_match(&clean_artist) {
+            return (left.to_string(), clean_artist);
+        }
+    }
+    (clean_title, clean_artist)
+}
+
 #[tauri::command]
 async fn fetch_lyrics_smart(
     window: tauri::Window,
@@ -2948,8 +3006,7 @@ async fn fetch_lyrics_smart(
         return Ok(LyricsResponse::default());
     }
 
-    let clean_t = strip_brackets_and_noise(&title);
-    let clean_a = strip_brackets_and_noise(&artist);
+    let (clean_t, clean_a) = lyrics_query_metadata(&title, &artist);
     if clean_t.is_empty() || is_generic_platform_or_non_song(&clean_t, &clean_a) {
         return Ok(LyricsResponse::default());
     }
@@ -2960,16 +3017,7 @@ async fn fetch_lyrics_smart(
         .filter(|v| island_ytm::is_valid_video_id(v))
         .map(str::to_string);
 
-    let cache_key = if let Some(ref vid) = clean_vid {
-        format!("ytm:{vid}")
-    } else {
-        format!(
-            "{}|{}|{}",
-            clean_t.to_lowercase(),
-            clean_a.to_lowercase(),
-            (duration_secs / 4.0).round() as i32
-        )
-    };
+    let cache_key = lyrics_cache_key(&title, &clean_a, duration_secs, clean_vid.as_deref());
 
     if !force_refresh.unwrap_or(false) {
         let guard = LYRICS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -2980,14 +3028,7 @@ async fn fetch_lyrics_smart(
         }
     }
 
-    let low_title = title.to_lowercase();
-    let is_playlist_like = duration_secs > 600.0
-        || low_title.contains("playlist")
-        || low_title.contains("tổng hợp")
-        || low_title.contains("bxh ")
-        || low_title.contains("nhạc trẻ")
-        || low_title.contains("nonstop")
-        || low_title.contains("lofi");
+    let is_playlist_like = lyrics_title_is_playlist(&title, duration_secs);
 
     let mut rich_plain_fallback: Option<LyricsResponse> = None;
     if !is_playlist_like {
@@ -3007,6 +3048,13 @@ async fn fetch_lyrics_smart(
             }
             rich_plain_fallback = Some(rich);
         }
+    }
+
+    // Fuzzy legacy sources cannot establish which remix/edit supplied their timestamps.
+    if island_lyrics::has_explicit_recording_version(&title) {
+        let response = rich_plain_fallback.unwrap_or_default();
+        cache_lyrics_response(&cache_key, &response);
+        return Ok(response);
     }
 
     let cache_key_blocking = cache_key.clone();
@@ -3836,68 +3884,72 @@ struct AiFileAttachment {
 }
 
 #[tauri::command]
-fn read_file_for_ai(window: tauri::Window, path: String) -> Result<AiFileAttachment, String> {
+async fn read_file_for_ai(window: tauri::Window, path: String) -> Result<AiFileAttachment, String> {
     ensure_window_allowed(window.label(), &["main", "notch_*"])?;
-    let p = std::path::Path::new(&path);
-    if !p.exists() {
-        return Err("Tệp không tồn tại".to_string());
-    }
-    if !is_authorized_user_path(p) {
-        return Err("Chỉ cho phép đọc tệp đã được kéo thả vào ứng dụng".to_string());
-    }
-    let name = p
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file")
-        .to_string();
-    let ext = p
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-    let len = meta.len();
-    let size_str = if len < 1024 {
-        format!("{} B", len)
-    } else if len < 1024 * 1024 {
-        format!("{:.1} KB", len as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", len as f64 / (1024.0 * 1024.0))
-    };
-
-    let is_img = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp");
-    if is_img {
-        if len > 15 * 1024 * 1024 {
-            return Err("Ảnh quá lớn (vượt quá 15MB)".to_string());
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = std::path::Path::new(&path);
+        if !p.exists() {
+            return Err("Tệp không tồn tại".to_string());
         }
-        let bytes = std::fs::read(&path).map_err(|e| format!("Không thể đọc ảnh: {}", e))?;
-        let mime = match ext.as_str() {
-            "jpg" | "jpeg" => "image/jpeg",
-            "webp" => "image/webp",
-            "gif" => "image/gif",
-            "bmp" => "image/bmp",
-            _ => "image/png",
+        if !is_authorized_user_path(p) {
+            return Err("Chỉ cho phép đọc tệp đã được kéo thả vào ứng dụng".to_string());
+        }
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        let len = meta.len();
+        let size_str = if len < 1024 {
+            format!("{} B", len)
+        } else if len < 1024 * 1024 {
+            format!("{:.1} KB", len as f64 / 1024.0)
+        } else {
+            format!("{:.1} MB", len as f64 / (1024.0 * 1024.0))
         };
-        let b64 = base64_encode(&bytes);
-        Ok(AiFileAttachment {
-            name,
-            is_image: true,
-            size_str,
-            data: format!("data:{};base64,{}", mime, b64),
-        })
-    } else {
-        if len > 5 * 1024 * 1024 {
-            return Err("Tệp văn bản quá lớn (vượt quá 5MB)".to_string());
+
+        let is_img = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp");
+        if is_img {
+            if len > 15 * 1024 * 1024 {
+                return Err("Ảnh quá lớn (vượt quá 15MB)".to_string());
+            }
+            let bytes = std::fs::read(&path).map_err(|e| format!("Không thể đọc ảnh: {}", e))?;
+            let mime = match ext.as_str() {
+                "jpg" | "jpeg" => "image/jpeg",
+                "webp" => "image/webp",
+                "gif" => "image/gif",
+                "bmp" => "image/bmp",
+                _ => "image/png",
+            };
+            let b64 = base64_encode(&bytes);
+            Ok(AiFileAttachment {
+                name,
+                is_image: true,
+                size_str,
+                data: format!("data:{};base64,{}", mime, b64),
+            })
+        } else {
+            if len > 5 * 1024 * 1024 {
+                return Err("Tệp văn bản quá lớn (vượt quá 5MB)".to_string());
+            }
+            let text = std::fs::read_to_string(&path)
+                .map_err(|_| "Tệp không phải định dạng văn bản UTF-8.".to_string())?;
+            Ok(AiFileAttachment {
+                name,
+                is_image: false,
+                size_str,
+                data: text,
+            })
         }
-        let text = std::fs::read_to_string(&path)
-            .map_err(|_| "Tệp không phải định dạng văn bản UTF-8.".to_string())?;
-        Ok(AiFileAttachment {
-            name,
-            is_image: false,
-            size_str,
-            data: text,
-        })
-    }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -3954,7 +4006,7 @@ fn reverse_geocode_vi(lat: f64, lon: f64) -> Option<(String, String)> {
         "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={:.5}&lon={:.5}&accept-language=vi",
         lat, lon
     );
-    let raw = curl_get_with_ua(&url, "Nimovay/1.0.1 (Windows)", 6)?;
+    let raw = curl_get_with_ua(&url, "Nimovay/1.0.2 (Windows)", 6)?;
     let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
     let addr = v.get("address");
 
@@ -4048,7 +4100,7 @@ async fn detect_device_location(
             (la, lo, "Vị trí GPS của bạn".to_string(), "GPS Thiết bị".to_string())
         } else {
             let mut found: Option<(f64, f64, String)> = None;
-            if let Some(raw) = curl_get_with_ua("https://ipwho.is/", "Nimovay/1.0.1 (Windows)", 5) {
+            if let Some(raw) = curl_get_with_ua("https://ipwho.is/", "Nimovay/1.0.2 (Windows)", 5) {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
                     let ok = v.get("success").and_then(|s| s.as_bool()).unwrap_or(true);
                     if ok {
@@ -4068,7 +4120,7 @@ async fn detect_device_location(
                 }
             }
             if found.is_none() {
-                if let Some(raw) = curl_get_with_ua("https://ipapi.co/json/", "Nimovay/1.0.1 (Windows)", 5) {
+                if let Some(raw) = curl_get_with_ua("https://ipapi.co/json/", "Nimovay/1.0.2 (Windows)", 5) {
                     if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
                         if let (Some(la), Some(lo)) = (
                             v.get("latitude").and_then(|x| x.as_f64()),
@@ -4435,22 +4487,49 @@ fn set_visualizer_demand(
     Ok(())
 }
 
+/// Áp dụng trực tiếp cờ WS_EX_TRANSPARENT lên HWND đã biết (không chặn theo UI thread)
+fn apply_click_through_hwnd_direct(hwnd: windows::Win32::Foundation::HWND, ignore: bool) {
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let want = if ignore {
+            ex | (WS_EX_LAYERED.0 as isize) | (WS_EX_TRANSPARENT.0 as isize)
+        } else {
+            (ex | (WS_EX_LAYERED.0 as isize)) & !(WS_EX_TRANSPARENT.0 as isize)
+        };
+        if ex != want {
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
+        }
+    }
+}
+
 /// Đảm bảo cửa sổ trong suốt luôn có cờ WS_EX_TRANSPARENT khi ở trạng thái cho phép bấm xuyên qua
 fn enforce_window_click_through(win: &tauri::WebviewWindow, ignore: bool) {
     let _ = win.set_ignore_cursor_events(ignore);
     if let Ok(hwnd) = win.hwnd() {
-        unsafe {
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let want = if ignore {
-                ex | (WS_EX_LAYERED.0 as isize) | (WS_EX_TRANSPARENT.0 as isize)
-            } else {
-                (ex | (WS_EX_LAYERED.0 as isize)) & !(WS_EX_TRANSPARENT.0 as isize)
-            };
-            if ex != want {
-                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
-            }
+        apply_click_through_hwnd_direct(hwnd, ignore);
+    }
+}
+
+/// Lấy HWND đã cache (xác minh bằng IsWindow thuần Win32, chỉ gọi w.hwnd() khi miss)
+fn cached_window_hwnd(
+    app: &tauri::AppHandle,
+    cache: &mut HashMap<String, isize>,
+    label: &str,
+) -> Option<windows::Win32::Foundation::HWND> {
+    if let Some(&raw) = cache.get(label) {
+        let hwnd = windows::Win32::Foundation::HWND(raw as *mut _);
+        if unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)) }.as_bool() {
+            return Some(hwnd);
+        }
+        cache.remove(label);
+    }
+    if let Some(w) = app.get_webview_window(label) {
+        if let Ok(hwnd) = w.hwnd() {
+            cache.insert(label.to_string(), hwnd.0 as isize);
+            return Some(hwnd);
         }
     }
+    None
 }
 
 fn compatible_appdata_dir(appdata: &Path) -> PathBuf {
@@ -4783,25 +4862,35 @@ fn merge_widget_snapshots(base_raw: &str, desired_raw: &str, latest_raw: &str) -
 struct WidgetSaveResult { content: String, revision: u64 }
 
 #[tauri::command]
-fn save_widget_changes(window: tauri::Window, app_handle: tauri::AppHandle, base_content: String, content: String) -> Result<WidgetSaveResult, String> {
+async fn save_widget_changes(
+    window: tauri::Window,
+    app_handle: tauri::AppHandle,
+    base_content: String,
+    content: String,
+) -> Result<WidgetSaveResult, String> {
     ensure_data_file_window_allowed(window.label(), "desktop_widgets.txt", true)?;
     if base_content.len() > MAX_WIDGET_JSON_BYTES {
         return Err("Base widget data exceeds 4 MiB limit".to_string());
     }
-    let clean_content = sanitize_desktop_widgets_json(&content)?;
-    let _guard = WIDGET_FILE_LOCK.lock().map_err(|_| "Widget data lock error")?;
-    let path = app_file_path("desktop_widgets.txt");
-    let latest = match std::fs::read_to_string(&path) {
-        Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "[]".into(),
-        Err(e) => return Err(e.to_string()),
-    };
-    let merged_raw = merge_widget_snapshots(&base_content, &clean_content, &latest)?;
-    let merged = sanitize_desktop_widgets_json(&merged_raw)?;
-    atomic_write_file(&path, merged.as_bytes())?;
-    let revision = WIDGET_FILE_REV.fetch_add(1, Ordering::SeqCst) + 1;
-    emit_file_changed_notification(&app_handle, "desktop_widgets.txt", Some(revision));
-    Ok(WidgetSaveResult { content: merged, revision })
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let clean_content = sanitize_desktop_widgets_json(&content)?;
+        let _guard = WIDGET_FILE_LOCK.lock().map_err(|_| "Widget data lock error")?;
+        let path = app_file_path("desktop_widgets.txt");
+        let latest = match std::fs::read_to_string(&path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => "[]".into(),
+            Err(e) => return Err(e.to_string()),
+        };
+        let merged_raw = merge_widget_snapshots(&base_content, &clean_content, &latest)?;
+        let merged = sanitize_desktop_widgets_json(&merged_raw)?;
+        atomic_write_file(&path, merged.as_bytes())?;
+        let revision = WIDGET_FILE_REV.fetch_add(1, Ordering::SeqCst) + 1;
+        Ok(WidgetSaveResult { content: merged, revision })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    emit_file_changed_notification(&app_handle, "desktop_widgets.txt", Some(res.revision));
+    Ok(res)
 }
 
 fn sync_google_client_secret_from_settings_json_at(raw: &str, dat_path: &Path) -> String {
@@ -4850,7 +4939,7 @@ fn load_google_client_secret_dpapi() -> String {
 }
 
 #[tauri::command]
-fn save_data_file(
+async fn save_data_file(
     window: tauri::Window,
     app_handle: tauri::AppHandle,
     filename: String,
@@ -4875,38 +4964,44 @@ fn save_data_file(
         _ => return Err("Invalid data file name".to_string()),
     };
     ensure_data_file_window_allowed(window.label(), &safe_name, true)?;
-    let final_content = if safe_name == "settings.txt" {
-        let (scrubbed, _) = scrub_embedded_vault_key_from_settings(&content);
-        sync_google_client_secret_from_settings_json(&scrubbed)
-    } else if safe_name == "shelf.txt" {
-        sanitize_shelf_json_for_save(&content)
-    } else if safe_name == "desktop_widgets.txt" {
-        sanitize_desktop_widgets_json(&content)?
-    } else {
-        content
-    };
-    let path = app_file_path(&safe_name);
-    let mut widget_rev_opt: Option<u64> = None;
-    if safe_name == "todo.txt" {
-        let _todo_guard = TODO_FILE_LOCK
-            .lock()
-            .map_err(|_| "Todo file lock error".to_string())?;
-        atomic_write_file(&path, final_content.as_bytes())?;
-        TODO_FILE_REV.fetch_add(1, Ordering::SeqCst);
-    } else if safe_name == "desktop_widgets.txt" {
-        let _guard = WIDGET_FILE_LOCK.lock().map_err(|_| "Widget data lock error")?;
-        atomic_write_file(&path, final_content.as_bytes())?;
-        widget_rev_opt = Some(WIDGET_FILE_REV.fetch_add(1, Ordering::SeqCst) + 1);
-    } else {
-        atomic_write_file(&path, final_content.as_bytes())?;
-    }
+    let name_for_worker = safe_name.clone();
+    let widget_rev_opt = tauri::async_runtime::spawn_blocking(move || -> Result<Option<u64>, String> {
+        let final_content = if name_for_worker == "settings.txt" {
+            let (scrubbed, _) = scrub_embedded_vault_key_from_settings(&content);
+            sync_google_client_secret_from_settings_json(&scrubbed)
+        } else if name_for_worker == "shelf.txt" {
+            sanitize_shelf_json_for_save(&content)
+        } else if name_for_worker == "desktop_widgets.txt" {
+            sanitize_desktop_widgets_json(&content)?
+        } else {
+            content
+        };
+        let path = app_file_path(&name_for_worker);
+        let mut rev_opt: Option<u64> = None;
+        if name_for_worker == "todo.txt" {
+            let _todo_guard = TODO_FILE_LOCK
+                .lock()
+                .map_err(|_| "Todo file lock error".to_string())?;
+            atomic_write_file(&path, final_content.as_bytes())?;
+            TODO_FILE_REV.fetch_add(1, Ordering::SeqCst);
+        } else if name_for_worker == "desktop_widgets.txt" {
+            let _guard = WIDGET_FILE_LOCK.lock().map_err(|_| "Widget data lock error")?;
+            atomic_write_file(&path, final_content.as_bytes())?;
+            rev_opt = Some(WIDGET_FILE_REV.fetch_add(1, Ordering::SeqCst) + 1);
+        } else {
+            atomic_write_file(&path, final_content.as_bytes())?;
+        }
+        Ok(rev_opt)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     emit_file_changed_notification(&app_handle, &safe_name, widget_rev_opt);
     Ok(())
 }
 
 #[tauri::command]
-fn load_data_file(window: tauri::Window, filename: String) -> Result<String, String> {
+async fn load_data_file(window: tauri::Window, filename: String) -> Result<String, String> {
     let safe_name = match filename.as_str() {
         "water.txt"
         | "todo.txt"
@@ -4926,31 +5021,35 @@ fn load_data_file(window: tauri::Window, filename: String) -> Result<String, Str
         _ => return Err("Invalid data file name".to_string()),
     };
     ensure_data_file_window_allowed(window.label(), &safe_name, false)?;
-    let path = app_file_path(&safe_name);
-    let mut file = match File::open(&path) {
-        Ok(f) => f,
-        Err(_) => return Ok(String::new()),
-    };
-    let mut content = String::new();
-    file.read_to_string(&mut content)
-        .map_err(|e| e.to_string())?;
-    if safe_name == "settings.txt" {
-        let (scrubbed, changed) = scrub_embedded_vault_key_from_settings(&content);
-        let migrated = strip_google_client_secret_from_settings(&scrubbed);
-        if changed || migrated != scrubbed {
-            if migrated != scrubbed {
-                let _ = sync_google_client_secret_from_settings_json(&scrubbed);
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = app_file_path(&safe_name);
+        let mut file = match File::open(&path) {
+            Ok(f) => f,
+            Err(_) => return Ok(String::new()),
+        };
+        let mut content = String::new();
+        file.read_to_string(&mut content)
+            .map_err(|e| e.to_string())?;
+        if safe_name == "settings.txt" {
+            let (scrubbed, changed) = scrub_embedded_vault_key_from_settings(&content);
+            let migrated = strip_google_client_secret_from_settings(&scrubbed);
+            if changed || migrated != scrubbed {
+                if migrated != scrubbed {
+                    let _ = sync_google_client_secret_from_settings_json(&scrubbed);
+                }
+                let _ = atomic_write_file(&path, migrated.as_bytes());
             }
-            let _ = atomic_write_file(&path, migrated.as_bytes());
+            return Ok(migrated);
         }
-        return Ok(migrated);
-    }
-    if safe_name == "shelf.txt" {
-        if !SHELF_DISK_RESTORED.swap(true, Ordering::SeqCst) {
-            register_shelf_paths_from_disk_content(&content);
+        if safe_name == "shelf.txt" {
+            if !SHELF_DISK_RESTORED.swap(true, Ordering::SeqCst) {
+                register_shelf_paths_from_disk_content(&content);
+            }
         }
-    }
-    Ok(content)
+        Ok(content)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 const BACKUP_SCHEMA_V1: &str = "island-backup-v1";
@@ -5053,16 +5152,20 @@ fn parse_and_validate_backup_envelope(raw_json: &str) -> Result<Vec<(String, Str
 }
 
 #[tauri::command]
-fn export_backup_json(window: tauri::Window) -> Result<String, String> {
+async fn export_backup_json(window: tauri::Window) -> Result<String, String> {
     ensure_window_allowed(window.label(), &["settings"])?;
-    let mut map = serde_json::Map::new();
-    for &name in BACKUP_ALLOWLIST {
-        let path = app_file_path(name);
-        if let Ok(content) = std::fs::read_to_string(&path) {
-            map.insert(name.to_string(), serde_json::Value::String(content));
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut map = serde_json::Map::new();
+        for &name in BACKUP_ALLOWLIST {
+            let path = app_file_path(name);
+            if let Ok(content) = std::fs::read_to_string(&path) {
+                map.insert(name.to_string(), serde_json::Value::String(content));
+            }
         }
-    }
-    build_backup_envelope(map)
+        build_backup_envelope(map)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn restore_backup_entry(target: &Path, name: &str, prev: Option<&[u8]>) -> Result<(), String> {
@@ -5199,15 +5302,20 @@ where
 }
 
 #[tauri::command]
-fn import_backup_json(
+async fn import_backup_json(
     window: tauri::Window,
     app_handle: tauri::AppHandle,
     raw_json: String,
 ) -> Result<usize, String> {
     ensure_window_allowed(window.label(), &["settings"])?;
-    let items = parse_and_validate_backup_envelope(&raw_json)?;
-    let base_dir = APP_DATA_DIR.get_or_init(resolve_app_data_dir);
-    let count = apply_backup_entries_transactional(base_dir, &items, None)?;
+    let (count, items) = tauri::async_runtime::spawn_blocking(move || -> Result<(usize, Vec<(String, String)>), String> {
+        let items = parse_and_validate_backup_envelope(&raw_json)?;
+        let base_dir = APP_DATA_DIR.get_or_init(resolve_app_data_dir);
+        let count = apply_backup_entries_transactional(base_dir, &items, None)?;
+        Ok((count, items))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     for (name, _) in &items {
         let widget_rev = if name == "desktop_widgets.txt" {
             Some(WIDGET_FILE_REV.fetch_add(1, Ordering::SeqCst) + 1)
@@ -6018,6 +6126,9 @@ fn run_shutdown_once() {
     TASKBAR_GLASS_ACTIVE.store(false, Ordering::Relaxed);
     island_shell::scene_unpark_all();
     island_system::restore_brightness();
+    island_system::shutdown_keep_awake();
+    island_preview::shutdown_quick_look();
+    island_tools::cancel_active_convert();
 }
 
 #[tauri::command]
@@ -6064,14 +6175,141 @@ fn chrono_or_simple_time() -> String {
 // ============================================================
 // GOOGLE TASKS OAUTH 2.0 LOOPBACK & ĐỒNG BỘ 2 CHIỀU
 // ============================================================
-const DEFAULT_GOOGLE_CLIENT_ID: &str = match option_env!("ISLAND_GOOGLE_CLIENT_ID") {
-    Some(v) => v,
-    None => "",
-};
-const DEFAULT_GOOGLE_CLIENT_SECRET: &str = match option_env!("ISLAND_GOOGLE_CLIENT_SECRET") {
-    Some(v) => v,
-    None => "",
-};
+include!(concat!(env!("OUT_DIR"), "/embedded_vault.rs"));
+
+fn vault_sha256_parts(parts: &[&[u8]]) -> [u8; 32] {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    for p in parts {
+        hasher.update(p);
+    }
+    let digest = hasher.finalize();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    out
+}
+
+fn vault_hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+    let mut k0 = [0u8; 64];
+    if key.len() > 64 {
+        let hk = vault_sha256_parts(&[key]);
+        k0[..32].copy_from_slice(&hk);
+    } else {
+        k0[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0u8; 64];
+    let mut opad = [0u8; 64];
+    for i in 0..64 {
+        ipad[i] = k0[i] ^ 0x36;
+        opad[i] = k0[i] ^ 0x5c;
+    }
+    let mut inner_parts: Vec<&[u8]> = Vec::with_capacity(parts.len() + 1);
+    inner_parts.push(&ipad);
+    inner_parts.extend_from_slice(parts);
+    let mut inner = vault_sha256_parts(&inner_parts);
+    let out = vault_sha256_parts(&[&opad, &inner]);
+    zeroize_bytes(&mut k0);
+    zeroize_bytes(&mut ipad);
+    zeroize_bytes(&mut opad);
+    zeroize_bytes(&mut inner);
+    out
+}
+
+fn ct_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut diff = 0u8;
+    for i in 0..32 {
+        diff |= a[i] ^ b[i];
+    }
+    std::hint::black_box(diff) == 0
+}
+
+fn unseal_vault_slot(
+    master: &[u8; 32],
+    salt: &[u8; 16],
+    slot_id: u8,
+    nonce: &[u8; 16],
+    ct: &[u8],
+    tag: &[u8; 32],
+) -> Option<String> {
+    if ct.len() < 2 {
+        return None;
+    }
+    let slot_arr = [slot_id];
+    let mut enc_key = vault_sha256_parts(&[b"nimovay.oauth.vault.v1.enc", master, salt, &slot_arr]);
+    let mut mac_key = vault_sha256_parts(&[b"nimovay.oauth.vault.v1.mac", master, salt, &slot_arr]);
+    let mut expected_tag = vault_hmac_sha256(&mac_key, &[&slot_arr, nonce, ct]);
+    let tag_ok = ct_eq_32(&expected_tag, tag);
+    zeroize_bytes(&mut mac_key);
+    zeroize_bytes(&mut expected_tag);
+    if !tag_ok {
+        zeroize_bytes(&mut enc_key);
+        return None;
+    }
+
+    let mut buf = ct.to_vec();
+    for (idx, chunk) in buf.chunks_mut(32).enumerate() {
+        let ctr = (idx as u32).to_be_bytes();
+        let mut ks = vault_sha256_parts(&[&enc_key, nonce, &ctr]);
+        for (b, k) in chunk.iter_mut().zip(ks.iter()) {
+            *b ^= *k;
+        }
+        zeroize_bytes(&mut ks);
+    }
+    zeroize_bytes(&mut enc_key);
+
+    let len = u16::from_be_bytes([buf[0], buf[1]]) as usize;
+    if 2 + len > buf.len() {
+        zeroize_bytes(&mut buf);
+        return None;
+    }
+    let res = std::str::from_utf8(&buf[2..2 + len])
+        .ok()
+        .map(|s| s.trim().to_string());
+    zeroize_bytes(&mut buf);
+    res
+}
+
+fn decrypt_embedded_google_oauth_creds() -> (String, String) {
+    if !embedded_vault::VAULT_PRESENT {
+        return (String::new(), String::new());
+    }
+    let mut master = [0u8; 32];
+    for i in 0..32 {
+        master[i] = embedded_vault::VAULT_SHARE_0[i]
+            ^ embedded_vault::VAULT_SHARE_1[i]
+            ^ embedded_vault::VAULT_SHARE_2[i]
+            ^ embedded_vault::VAULT_SHARE_3[i];
+    }
+    let cid = unseal_vault_slot(
+        &master,
+        &embedded_vault::VAULT_SALT,
+        1,
+        &embedded_vault::GOOGLE_CID_NONCE,
+        embedded_vault::GOOGLE_CID_CT,
+        &embedded_vault::GOOGLE_CID_TAG,
+    );
+    let csec = unseal_vault_slot(
+        &master,
+        &embedded_vault::VAULT_SALT,
+        2,
+        &embedded_vault::GOOGLE_CSEC_NONCE,
+        embedded_vault::GOOGLE_CSEC_CT,
+        &embedded_vault::GOOGLE_CSEC_TAG,
+    );
+    zeroize_bytes(&mut master);
+    match (cid, csec) {
+        (Some(id), Some(sec)) if !id.is_empty() && !sec.is_empty() => (id, sec),
+        (Some(id), _) => {
+            zeroize_string(id);
+            (String::new(), String::new())
+        }
+        (_, Some(sec)) => {
+            zeroize_string(sec);
+            (String::new(), String::new())
+        }
+        _ => (String::new(), String::new()),
+    }
+}
 
 static GOOGLE_TASKS_AUTH_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static GOOGLE_TASKS_SYNC_LOCK: Mutex<()> = Mutex::new(());
@@ -6360,10 +6598,7 @@ pub(crate) fn load_default_google_oauth_creds() -> (String, String) {
         }
     }
 
-    (
-        DEFAULT_GOOGLE_CLIENT_ID.trim().to_string(),
-        DEFAULT_GOOGLE_CLIENT_SECRET.trim().to_string(),
-    )
+    decrypt_embedded_google_oauth_creds()
 }
 
 pub(crate) fn load_settings_google_oauth_creds() -> (String, String) {
@@ -6694,7 +6929,10 @@ fn refresh_google_access_token(cfg: &mut GoogleTasksConfig) -> Result<String, St
 
 #[tauri::command]
 fn google_tasks_get_status(window: tauri::Window) -> Result<GoogleTasksStatus, String> {
-    ensure_window_allowed(window.label(), &["main", "notch_*", "settings"])?;
+    ensure_window_allowed(
+        window.label(),
+        &["main", "notch_*", "settings", "desktop_widgets", "desktop_widgets_*"],
+    )?;
     let cfg = load_google_tasks_config();
     Ok(build_google_tasks_status(&cfg))
 }
@@ -6735,7 +6973,7 @@ async fn google_tasks_disconnect(
     let st = build_google_tasks_status(&cfg);
     emit_to_allowed_windows(
         &app_handle,
-        &["main", "notch_*", "settings"],
+        &["main", "notch_*", "settings", "desktop_widgets", "desktop_widgets_*"],
         "island-google-tasks-auth",
         &st,
     );
@@ -6978,7 +7216,7 @@ async fn google_tasks_start_auth(
         let status = build_google_tasks_status(&cfg);
         emit_to_allowed_windows(
             &app_for_emit,
-            &["main", "notch_*", "settings"],
+            &["main", "notch_*", "settings", "desktop_widgets", "desktop_widgets_*"],
             "island-google-tasks-auth",
             &status,
         );
@@ -7284,7 +7522,7 @@ fn run_google_tasks_sync_blocking(
                 let st = build_google_tasks_status(&cfg);
                 emit_to_allowed_windows(
                     app_for_emit,
-                    &["main", "notch_*", "settings"],
+                    &["main", "notch_*", "settings", "desktop_widgets", "desktop_widgets_*"],
                     "island-google-tasks-auth",
                     &st,
                 );
@@ -7498,7 +7736,7 @@ fn run_google_tasks_sync_blocking(
         let status = build_google_tasks_status(&cfg);
         emit_to_allowed_windows(
             app_for_emit,
-            &["main", "notch_*", "settings"],
+            &["main", "notch_*", "settings", "desktop_widgets", "desktop_widgets_*"],
             "island-google-tasks-auth",
             &status,
         );
@@ -7664,10 +7902,15 @@ fn ensure_secondary_notch_window(
     app_handle: &tauri::AppHandle,
     label: &str,
 ) -> Result<tauri::WebviewWindow, String> {
+    let island_vis = ISLAND_VISIBLE.load(Ordering::Acquire);
     if let Some(w) = app_handle.get_webview_window(label) {
         apply_island_icon(&w);
         enforce_window_click_through(&w, true);
-        let _ = w.show();
+        if island_vis {
+            let _ = w.show();
+        } else {
+            let _ = w.hide();
+        }
         return Ok(w);
     }
 
@@ -7682,6 +7925,7 @@ fn ensure_secondary_notch_window(
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
+    .visible(island_vis)
     .shadow(false)
     .skip_taskbar(true)
     .resizable(false)
@@ -7689,9 +7933,12 @@ fn ensure_secondary_notch_window(
     .map_err(|e| e.to_string())?;
 
     apply_island_icon(&w);
-    apply_webview_low_memory(&w);
+    apply_webview_memory_level(&w, !island_vis && AUTO_TRIM_MEMORY.load(Ordering::Relaxed));
     enforce_window_click_through(&w, true);
     setup_notch_window_events(&w, app_handle);
+    if !island_vis {
+        let _ = w.hide();
+    }
     Ok(w)
 }
 
@@ -8053,6 +8300,7 @@ async fn set_notch_monitors_inner(
         .get_webview_window("main")
         .ok_or("Không tìm thấy cửa sổ chính")?;
     let monitors = main_win.available_monitors().map_err(|e| e.to_string())?;
+    let island_vis = ISLAND_VISIBLE.load(Ordering::Acquire);
 
     if all_monitors {
         ALL_MONITORS_MODE.store(true, Ordering::Relaxed);
@@ -8090,7 +8338,11 @@ async fn set_notch_monitors_inner(
             let x = (pos.x as f64 + (size.width as f64 - win_phys_w as f64) / 2.0).round() as i32;
             position_window_atomic_dpi(&win, x, pos.y, win_phys_w, win_phys_h, None);
             enforce_window_click_through(&win, true);
-            let _ = win.show();
+            if island_vis {
+                let _ = win.show();
+            } else {
+                let _ = win.hide();
+            }
             enforce_window_click_through(&win, true);
             if idx > 0 {
                 let _ = app_handle.emit_to(&label, "island-reset-bounds", true);
@@ -8144,10 +8396,18 @@ async fn set_notch_monitors_inner(
             .or_else(|| monitors.first().cloned())
         {
             apply_monitor_to_main(&main_win, &m);
+            if !island_vis {
+                enforce_window_click_through(&main_win, true);
+                let _ = main_win.hide();
+            }
             return Ok(true);
         }
     } else if let Some(m) = main_win.primary_monitor().ok().flatten().or_else(|| monitors.first().cloned()) {
         apply_monitor_to_main(&main_win, &m);
+        if !island_vis {
+            enforce_window_click_through(&main_win, true);
+            let _ = main_win.hide();
+        }
         return Ok(true);
     }
 
@@ -8187,6 +8447,15 @@ fn parse_wallpaper_pause_policy(mode: &str) -> (u8, &'static str) {
     }
 }
 
+fn merge_covered_and_fullscreen_monitors(covered: &[String], fs: &[String]) -> Vec<String> {
+    let mut merged = Vec::with_capacity(covered.len() + fs.len());
+    merged.extend(covered.iter().cloned());
+    merged.extend(fs.iter().cloned());
+    merged.sort();
+    merged.dedup();
+    merged
+}
+
 fn compute_wallpaper_pause_target(policy: u8, covered_ids: &[String]) -> (bool, Vec<String>) {
     match policy {
         WALLPAPER_PAUSE_OFF => (false, Vec::new()),
@@ -8216,7 +8485,11 @@ fn set_hide_fullscreen(window: tauri::Window, enable: bool) -> Result<(), String
 }
 
 #[tauri::command]
-fn set_wallpaper_pause_policy(window: tauri::Window, mode: String) -> Result<String, String> {
+fn set_wallpaper_pause_policy(
+    window: tauri::Window,
+    app_handle: tauri::AppHandle,
+    mode: String,
+) -> Result<String, String> {
     ensure_window_allowed(window.label(), &["main", "notch_*", "settings"])?;
     let (policy, canonical) = parse_wallpaper_pause_policy(&mode);
     WALLPAPER_PAUSE_POLICY.store(policy, Ordering::Release);
@@ -8226,8 +8499,74 @@ fn set_wallpaper_pause_policy(window: tauri::Window, mode: String) -> Result<Str
         .map(|g| g.clone())
         .unwrap_or_default();
     let _ = apply_wallpaper_pause_from_covered(policy, &covered);
+    emit_to_allowed_windows(
+        &app_handle,
+        &["desktop_widgets", "desktop_widgets_*", "settings"],
+        "island-wallpaper-status",
+        serde_json::json!({
+            "all_wallpaper_statuses": island_wallpaper::get_all_wallpaper_statuses(),
+        }),
+    );
     WINDOW_EVENT_DIRTY.store(true, Ordering::Release);
     Ok(canonical.to_string())
+}
+
+static TRAY_KEEP_AWAKE_ITEM: std::sync::OnceLock<MenuItem<tauri::Wry>> = std::sync::OnceLock::new();
+
+fn format_keep_awake_tray_label(st: &island_system::KeepAwakeStatus) -> String {
+    if !st.enabled {
+        return "Giữ màn hình sáng: Tắt".to_string();
+    }
+    if st.paused_reason == "low_battery" {
+        return "Giữ màn hình sáng: Tạm dừng (Pin yếu)".to_string();
+    }
+    if let Some(secs) = st.remaining_secs {
+        let mins = secs.div_ceil(60).max(1);
+        return format!("Giữ màn hình sáng: Còn {}p", mins);
+    }
+    if st.mode == "system" {
+        "Giữ máy thức: Đang bật".to_string()
+    } else {
+        "Giữ màn hình sáng: Đang bật".to_string()
+    }
+}
+
+fn broadcast_keep_awake_status(app: &tauri::AppHandle, st: &island_system::KeepAwakeStatus) {
+    if let Some(item) = TRAY_KEEP_AWAKE_ITEM.get() {
+        let _ = item.set_text(format_keep_awake_tray_label(st));
+    }
+    emit_to_allowed_windows(
+        app,
+        &["main", "notch_*", "quick_panel", "settings"],
+        "island-keep-awake-status",
+        st,
+    );
+}
+
+#[tauri::command]
+fn get_keep_awake_status(window: tauri::Window) -> Result<island_system::KeepAwakeStatus, String> {
+    ensure_window_allowed(window.label(), &["main", "notch_*", "quick_panel", "settings"])?;
+    Ok(island_system::get_keep_awake_status())
+}
+
+#[tauri::command]
+fn set_keep_awake(
+    window: tauri::Window,
+    app_handle: tauri::AppHandle,
+    enabled: bool,
+    mode: String,
+    duration_mins: u32,
+    pause_on_low_battery: bool,
+    prefs_only: Option<bool>,
+) -> Result<island_system::KeepAwakeStatus, String> {
+    ensure_window_allowed(window.label(), &["main", "notch_*", "quick_panel", "settings"])?;
+    let st = if prefs_only == Some(true) {
+        island_system::sync_keep_awake_prefs(&mode, duration_mins, pause_on_low_battery)
+    } else {
+        island_system::set_keep_awake(enabled, &mode, duration_mins, pause_on_low_battery)
+    };
+    broadcast_keep_awake_status(&app_handle, &st);
+    Ok(st)
 }
 
 #[tauri::command]
@@ -8334,7 +8673,7 @@ async fn open_settings_window_target(
     .build()
     .map_err(|e| e.to_string())?;
     apply_island_icon(&w);
-    apply_webview_low_memory(&w);
+    apply_webview_memory_level(&w, false);
     let w_for_evt = w.clone();
     w.on_window_event(move |evt| {
         match evt {
@@ -8553,17 +8892,17 @@ fn detect_monitor_cover_maximized_and_fullscreen(
                 } else {
                     display
                 };
-                if wallpaper_cover_matches(&cover_rect, &display, &work, is_zoomed) {
+                if wallpaper_cover_matches(&cover_rect, &display, &work, is_zoomed)
+                    || wallpaper_cover_matches(&rect, &display, &work, is_zoomed)
+                {
                     scan.covered_ids.push(vp.stable_id());
                 }
                 if maximized_cover_matches(&cover_rect, &work, is_zoomed) {
                     scan.maximized_ids.push(vp.stable_id());
                 }
                 if !has_caption
-                    && rect.left <= display.left
-                    && rect.top <= display.top
-                    && rect.right >= display.right
-                    && rect.bottom >= display.bottom
+                    && (rect_covers_margin(&rect, &display, 12)
+                        || rect_covers_margin(&cover_rect, &display, 12))
                 {
                     scan.fullscreen_ids.push(vp.stable_id());
                 }
@@ -9078,7 +9417,7 @@ fn write_system_volume_and_mute(level_pct: Option<u8>, mute: Option<bool>) -> Op
 }
 
 #[tauri::command]
-fn set_system_volume(
+async fn set_system_volume(
     window: tauri::Window,
     app_handle: tauri::AppHandle,
     state: tauri::State<'_, AppSharedState>,
@@ -9095,8 +9434,27 @@ fn set_system_volume(
             "desktop_widgets_*",
         ],
     )?;
-    let (pct, muted) = write_system_volume_and_mute(level_pct, mute)
-        .ok_or_else(|| "Không thể truy cập âm thanh hệ thống".to_string())?;
+    let (pct, muted) = tauri::async_runtime::spawn_blocking(move || {
+        struct VolComGuard(bool);
+        impl Drop for VolComGuard {
+            fn drop(&mut self) {
+                if self.0 {
+                    unsafe { windows::Win32::System::Com::CoUninitialize() };
+                }
+            }
+        }
+        let _com = VolComGuard(unsafe {
+            windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_MULTITHREADED,
+            )
+            .is_ok()
+        });
+        write_system_volume_and_mute(level_pct, mute)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .ok_or_else(|| "Không thể truy cập âm thanh hệ thống".to_string())?;
     VOLUME_DIRTY.store(true, Ordering::Release);
     if let Ok(mut hw) = state.hw.lock() {
         hw.volume_pct = pct;
@@ -9122,20 +9480,28 @@ fn set_system_volume(
     Ok((pct, muted))
 }
 
-/// Áp dụng mức tiêu thụ RAM thấp chính thức của WebView2 (ICoreWebView2_19::SetMemoryUsageTargetLevel)
-fn apply_webview_low_memory(win: &tauri::WebviewWindow) {
-    let _ = win.with_webview(|wv| unsafe {
+/// Điều chỉnh mức tiêu thụ RAM của WebView2 (`LOW` cho cửa sổ đang ẩn, `NORMAL` cho cửa sổ đang hiển thị)
+fn apply_webview_memory_level(win: &tauri::WebviewWindow, low: bool) {
+    let level = if low {
+        webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    let _ = win.with_webview(move |wv| unsafe {
         if let Ok(core) = wv.controller().CoreWebView2() {
             if let Ok(core19) = windows::core::Interface::cast::<
                 webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_19,
             >(&core)
             {
-                let _ = core19.SetMemoryUsageTargetLevel(
-                    webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-                );
+                let _ = core19.SetMemoryUsageTargetLevel(level);
             }
         }
     });
+}
+
+/// Giữ tương thích cho các cửa sổ con (ví dụ Music): luôn dùng mức NORMAL khi cửa sổ đang hiển thị để tránh nghẽn GC
+fn apply_webview_low_memory(win: &tauri::WebviewWindow) {
+    apply_webview_memory_level(win, false);
 }
 
 /// Giải phóng bộ nhớ Working Set không dùng tới của cả tiến trình Rust lẫn cây tiến trình con WebView2
@@ -9184,16 +9550,31 @@ fn trim_process_tree_memory() {
 }
 
 #[tauri::command]
-fn trim_system_memory(window: tauri::Window) -> Result<(), String> {
+async fn trim_system_memory(window: tauri::Window) -> Result<(), String> {
     ensure_window_allowed(window.label(), &["settings"])?;
-    trim_process_tree_memory();
+    tauri::async_runtime::spawn_blocking(trim_process_tree_memory)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
-fn set_auto_trim_memory(window: tauri::Window, enable: bool) -> Result<(), String> {
+fn set_auto_trim_memory(
+    window: tauri::Window,
+    app_handle: tauri::AppHandle,
+    enable: bool,
+) -> Result<(), String> {
     ensure_window_allowed(window.label(), &["main", "notch_*", "settings"])?;
     AUTO_TRIM_MEMORY.store(enable, Ordering::Relaxed);
+    let island_vis = ISLAND_VISIBLE.load(Ordering::Acquire);
+    for (lbl, w) in app_handle.webview_windows() {
+        let low = if !enable {
+            false
+        } else {
+            !island_vis && (lbl == "main" || lbl.starts_with("notch_"))
+        };
+        apply_webview_memory_level(&w, low);
+    }
     Ok(())
 }
 
@@ -9551,7 +9932,7 @@ fn capture_foreground_window_png(own_hwnds: &[isize]) -> Result<AiFileAttachment
 }
 
 #[tauri::command]
-fn capture_active_window(
+async fn capture_active_window(
     window: tauri::Window,
     app_handle: tauri::AppHandle,
 ) -> Result<AiFileAttachment, String> {
@@ -9564,7 +9945,9 @@ fn capture_active_window(
             }
         }
     }
-    capture_foreground_window_png(&own)
+    tauri::async_runtime::spawn_blocking(move || capture_foreground_window_png(&own))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 struct SystemMetricsTracker {
@@ -11016,6 +11399,197 @@ async fn quick_file_action(
     Ok(out)
 }
 
+#[tauri::command]
+fn set_quick_look_enabled(window: tauri::Window, enable: bool) -> Result<bool, String> {
+    ensure_window_allowed(window.label(), &["main", "notch_*", "settings"])?;
+    Ok(island_preview::set_quick_look_enabled(enable))
+}
+
+#[tauri::command]
+fn get_quick_look_status(window: tauri::Window) -> Result<bool, String> {
+    ensure_window_allowed(window.label(), &["main", "notch_*", "settings"])?;
+    Ok(island_preview::is_quick_look_enabled())
+}
+
+#[tauri::command]
+fn quick_look_preview_path(window: tauri::Window, path: String) -> Result<(), String> {
+    ensure_window_allowed(window.label(), &["main", "notch_*"])?;
+    let p = Path::new(&path);
+    if !is_authorized_user_path(p) {
+        return Err("Tệp không nằm trong danh sách được phép xem nhanh.".into());
+    }
+    island_preview::preview_path_now(path)
+}
+
+#[tauri::command]
+fn inspect_convert_targets(
+    window: tauri::Window,
+    paths: Vec<String>,
+) -> Result<island_tools::ConvertPlan, String> {
+    ensure_window_allowed(window.label(), &["main", "notch_*"])?;
+    let safe_paths: Vec<String> = paths
+        .into_iter()
+        .filter(|p| is_authorized_user_path(Path::new(p)))
+        .collect();
+    Ok(island_tools::inspect_convertible_files(&safe_paths))
+}
+
+#[tauri::command]
+async fn convert_shelf_files(
+    window: tauri::Window,
+    app_handle: tauri::AppHandle,
+    paths: Vec<String>,
+    target: String,
+) -> Result<island_tools::ConvertOutcomeDto, String> {
+    ensure_window_allowed(window.label(), &["main", "notch_*"])?;
+    let safe_paths: Vec<String> = paths
+        .into_iter()
+        .filter(|p| is_authorized_user_path(Path::new(p)))
+        .collect();
+    if safe_paths.is_empty() {
+        return Err("Không có tệp hợp lệ đã kéo thả vào khay để chuyển đổi.".into());
+    }
+    let app_clone = app_handle.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        island_tools::convert_files(&safe_paths, &target, move |prog| {
+            emit_to_allowed_windows(
+                &app_clone,
+                &["main", "notch_*"],
+                "island-convert-progress",
+                prog,
+            );
+        })
+    })
+    .await
+    .map_err(|e| format!("Lỗi tác vụ chuyển đổi: {e}"))??;
+    for item in &out.made {
+        let p = Path::new(&item.path);
+        register_authorized_user_path(p);
+        if p.is_dir()
+            && let Ok(entries) = std::fs::read_dir(p)
+        {
+            for e in entries.flatten() {
+                register_authorized_user_path(&e.path());
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn cancel_file_convert(window: tauri::Window) -> Result<(), String> {
+    ensure_window_allowed(window.label(), &["main", "notch_*"])?;
+    island_tools::cancel_active_convert();
+    Ok(())
+}
+
+#[tauri::command]
+async fn start_native_drag_out(
+    window: tauri::Window,
+    kind: String,
+    paths: Option<Vec<String>>,
+    text: Option<String>,
+    clip_image_id: Option<String>,
+    drag_mode: Option<String>,
+) -> Result<island_tools::DragOutcome, String> {
+    ensure_window_allowed(window.label(), &["main", "notch_*"])?;
+    let payload = match kind.trim().to_ascii_lowercase().as_str() {
+        "files" => {
+            let safe_paths: Vec<String> = paths
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|p| is_authorized_user_path(Path::new(p)) && Path::new(p).exists())
+                .collect();
+            if safe_paths.is_empty() {
+                return Err("Không có tệp hợp lệ để kéo thả ra ngoài.".into());
+            }
+            let move_mode = drag_mode
+                .as_deref()
+                .is_some_and(|m| m.eq_ignore_ascii_case("move"));
+            island_tools::DragPayloadKind::Files {
+                paths: safe_paths,
+                move_mode,
+            }
+        }
+        "text" => {
+            let raw = text.unwrap_or_default();
+            if raw.trim().is_empty() {
+                return Err("Không có nội dung văn bản để kéo.".into());
+            }
+            island_tools::DragPayloadKind::Text(raw)
+        }
+        "clip_image" => {
+            let id = clip_image_id.unwrap_or_default();
+            let dib = island_search::export_clip_image_dib(&id)?;
+            island_tools::DragPayloadKind::ClipImage { id, dib }
+        }
+        _ => return Err("Loại kéo thả không được hỗ trợ.".into()),
+    };
+    tauri::async_runtime::spawn_blocking(move || island_tools::start_native_drag_out(payload))
+        .await
+        .map_err(|e| format!("Lỗi tác vụ kéo thả: {e}"))?
+}
+
+#[tauri::command]
+async fn capture_internal_screenshot(
+    window: tauri::Window,
+    app_handle: tauri::AppHandle,
+    mode: String,
+) -> Result<bool, String> {
+    ensure_window_allowed(
+        window.label(),
+        &["main", "notch_*", "quick_panel", "quick_search"],
+    )?;
+    let base_dir = data_base_dir();
+    let item_opt = tauri::async_runtime::spawn_blocking(move || {
+        island_tools::capture_screenshot(&base_dir, &mode)
+    })
+    .await
+    .map_err(|e| format!("Lỗi chụp màn hình: {e}"))??;
+    if let Some(item) = item_opt {
+        register_authorized_user_path(Path::new(&item.path));
+        emit_to_allowed_windows(
+            &app_handle,
+            &["main", "notch_*"],
+            "island-screenshot-taken",
+            item,
+        );
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+async fn list_recent_screenshots(
+    window: tauri::Window,
+) -> Result<Vec<island_tools::ScreenshotItem>, String> {
+    ensure_window_allowed(window.label(), &["main", "notch_*"])?;
+    let base_dir = data_base_dir();
+    let items = tauri::async_runtime::spawn_blocking(move || {
+        island_tools::list_recent_screenshots(&base_dir, 6)
+    })
+    .await
+    .map_err(|e| format!("Lỗi đọc danh sách ảnh chụp: {e}"))?;
+    for it in &items {
+        register_authorized_user_path(Path::new(&it.path));
+    }
+    Ok(items)
+}
+
+#[tauri::command]
+fn open_screenshots_folder(window: tauri::Window) -> Result<(), String> {
+    ensure_window_allowed(window.label(), &["main", "notch_*", "settings"])?;
+    let dir = island_tools::screenshots_dir(&data_base_dir());
+    let _ = std::fs::create_dir_all(&dir);
+    register_authorized_user_path(&dir);
+    let _ = std::process::Command::new(windows_binary("explorer.exe"))
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| format!("Không thể mở thư mục ảnh chụp: {e}"))?;
+    Ok(())
+}
+
 mod island_colorpick {
     use serde::Serialize;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -12279,6 +12853,18 @@ fn widget_window_topmost(label: &str) -> bool {
 
 const WIDGET_ZORDER_SUBCLASS_ID: usize = 0x4953_575A;
 
+fn resolve_widget_zorder_insert_after(topmost: bool, requested: isize) -> isize {
+    if topmost {
+        return requested;
+    }
+    let notopmost = windows::Win32::UI::WindowsAndMessaging::HWND_NOTOPMOST.0 as isize;
+    if requested == notopmost {
+        notopmost
+    } else {
+        windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM.0 as isize
+    }
+}
+
 unsafe extern "system" fn widget_zorder_subclass_proc(
     hwnd: windows::Win32::Foundation::HWND,
     msg: u32,
@@ -12290,13 +12876,15 @@ unsafe extern "system" fn widget_zorder_subclass_proc(
     unsafe {
         if msg == windows::Win32::UI::WindowsAndMessaging::WM_WINDOWPOSCHANGING && ref_data != 0 {
             let flag = &*(ref_data as *const std::sync::Arc<AtomicBool>);
-            if !flag.load(Ordering::Acquire) {
-                let wp = lparam.0 as *mut windows::Win32::UI::WindowsAndMessaging::WINDOWPOS;
-                if !wp.is_null()
-                    && ((*wp).flags.0 & windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER.0) == 0
-                {
-                    (*wp).hwndInsertAfter = windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM;
-                }
+            let wp = lparam.0 as *mut windows::Win32::UI::WindowsAndMessaging::WINDOWPOS;
+            if !wp.is_null()
+                && ((*wp).flags.0 & windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER.0) == 0
+            {
+                let next = resolve_widget_zorder_insert_after(
+                    flag.load(Ordering::Acquire),
+                    (*wp).hwndInsertAfter.0 as isize,
+                );
+                (*wp).hwndInsertAfter = windows::Win32::Foundation::HWND(next as *mut _);
             }
         } else if msg == windows::Win32::UI::WindowsAndMessaging::WM_NCDESTROY {
             let _ = windows::Win32::UI::Shell::RemoveWindowSubclass(
@@ -12312,14 +12900,41 @@ unsafe extern "system" fn widget_zorder_subclass_proc(
     }
 }
 
-fn install_widget_zorder_guard(win: &tauri::WebviewWindow, label: &str) {
+fn install_widget_zorder_guard(
+    app: &tauri::AppHandle,
+    win: &tauri::WebviewWindow,
+    label: &str,
+) {
     if !is_widgets_window_label(label) {
         return;
     }
-    if let Ok(hwnd) = win.hwnd() {
-        let boxed = Box::new(widget_topmost_flag(label));
-        let ptr = Box::into_raw(boxed) as usize;
+    let Ok(hwnd) = win.hwnd() else {
+        return;
+    };
+    let hwnd_raw = hwnd.0 as isize;
+    if hwnd_raw == 0 {
+        return;
+    }
+    let flag = widget_topmost_flag(label);
+    let _ = app.run_on_main_thread(move || {
+        let hwnd = windows::Win32::Foundation::HWND(hwnd_raw as *mut _);
         unsafe {
+            if !windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)).as_bool() {
+                return;
+            }
+            let mut existing_ref: usize = 0;
+            if windows::Win32::UI::Shell::GetWindowSubclass(
+                hwnd,
+                Some(widget_zorder_subclass_proc),
+                WIDGET_ZORDER_SUBCLASS_ID,
+                Some(&mut existing_ref),
+            )
+            .as_bool()
+            {
+                return;
+            }
+            let boxed = Box::new(flag);
+            let ptr = Box::into_raw(boxed) as usize;
             let ok = windows::Win32::UI::Shell::SetWindowSubclass(
                 hwnd,
                 Some(widget_zorder_subclass_proc),
@@ -12330,7 +12945,7 @@ fn install_widget_zorder_guard(win: &tauri::WebviewWindow, label: &str) {
                 drop(Box::from_raw(ptr as *mut std::sync::Arc<AtomicBool>));
             }
         }
-    }
+    });
 }
 
 fn pin_widget_window_zorder(win: &tauri::WebviewWindow, label: &str) {
@@ -12340,23 +12955,41 @@ fn pin_widget_window_zorder(win: &tauri::WebviewWindow, label: &str) {
     let topmost = widget_window_topmost(label);
     let _ = win.set_always_on_top(topmost);
     if let Ok(hwnd) = win.hwnd() {
-        let z_order = if topmost {
-            windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST
-        } else {
-            windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM
-        };
+        let swp_flags = windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+            | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
+            | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE;
         unsafe {
-            let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
-                hwnd,
-                Some(z_order),
-                0,
-                0,
-                0,
-                0,
-                windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
-                    | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
-                    | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
-            );
+            if topmost {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                    hwnd,
+                    Some(windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    swp_flags,
+                );
+            } else {
+                // Always clear WS_EX_TOPMOST with HWND_NOTOPMOST before sinking to HWND_BOTTOM.
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                    hwnd,
+                    Some(windows::Win32::UI::WindowsAndMessaging::HWND_NOTOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    swp_flags,
+                );
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                    hwnd,
+                    Some(windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM),
+                    0,
+                    0,
+                    0,
+                    0,
+                    swp_flags,
+                );
+            }
         }
     }
 }
@@ -12364,7 +12997,18 @@ fn pin_widget_window_zorder(win: &tauri::WebviewWindow, label: &str) {
 fn show_shell_window_safe(win: &tauri::WebviewWindow, label: &str) {
     if is_widgets_window_label(label) {
         if !win.is_visible().unwrap_or(false) {
-            let _ = win.show();
+            if !widget_window_topmost(label)
+                && let Ok(hwnd) = win.hwnd()
+            {
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                        hwnd,
+                        windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
+                    );
+                }
+            } else {
+                let _ = win.show();
+            }
         }
         pin_widget_window_zorder(win, label);
     } else {
@@ -12440,9 +13084,29 @@ fn position_shell_window(win: &tauri::WebviewWindow, label: &str, m: &tauri::Mon
         }
         lbl if is_widgets_window_label(lbl) => {
             let inset = monitor_work_bottom_inset(m) as u32;
-            let (x,y,w,h)=widget_physical_bounds(pos.x,pos.y,size.width,size.height,scale,inset);
+            let (x, y, w, h) = widget_physical_bounds(pos.x, pos.y, size.width, size.height, scale, inset);
             let topmost = widget_window_topmost(lbl);
             let _ = win.set_always_on_top(topmost);
+            if !topmost
+                && let Ok(hwnd) = win.hwnd()
+            {
+                let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+                if (ex & windows::Win32::UI::WindowsAndMessaging::WS_EX_TOPMOST.0) != 0 {
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                            hwnd,
+                            Some(windows::Win32::UI::WindowsAndMessaging::HWND_NOTOPMOST),
+                            0,
+                            0,
+                            0,
+                            0,
+                            windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
+                                | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
+                                | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+                        );
+                    }
+                }
+            }
             let z_order = if topmost {
                 windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST
             } else {
@@ -12585,10 +13249,10 @@ fn ensure_shell_window_inner(
         .resizable(false);
     if let Ok(w) = builder.build() {
         apply_island_icon(&w);
-        apply_webview_low_memory(&w);
+        apply_webview_memory_level(&w, false);
         attach_shell_destroy_cleanup(&w, label);
         if is_widgets {
-            install_widget_zorder_guard(&w, label);
+            install_widget_zorder_guard(app, &w, label);
         }
         position_shell_window(&w, label, m);
         enforce_window_click_through(&w, true);
@@ -12810,7 +13474,7 @@ async fn toggle_overlay_internal(app: tauri::AppHandle, kind: String) -> Result<
         .map_err(|e| e.to_string())?;
 
     apply_island_icon(&w);
-    apply_webview_low_memory(&w);
+    apply_webview_memory_level(&w, false);
     position_overlay_window(&w, label, &pos, &size, scale);
     enforce_window_click_through(&w, false);
     if label == "quick_panel" {
@@ -12913,8 +13577,12 @@ fn trigger_hot_action(app: &tauri::AppHandle, action: &str) {
             let _ = island_system::run_system_action("screenshot");
         }
         "toggle_island" => {
-            let vis = !ISLAND_VISIBLE.load(Ordering::Relaxed);
+            let vis = !ISLAND_VISIBLE.load(Ordering::Acquire);
             apply_island_visible(app, vis);
+            let h = app.clone();
+            tauri::async_runtime::spawn(async move {
+                write_enable_island_setting(&h, &data_base_dir(), vis);
+            });
         }
         _ => {}
     }
@@ -13123,16 +13791,18 @@ async fn get_calendar_agenda(
 }
 
 #[tauri::command]
-fn get_recycle_bin_status(window: tauri::Window) -> Result<island_system::RecycleStatus, String> {
+async fn get_recycle_bin_status(window: tauri::Window) -> Result<island_system::RecycleStatus, String> {
     ensure_window_allowed(
         window.label(),
         &["dock", "desktop_widgets", "desktop_widgets_*"],
     )?;
-    Ok(island_system::get_recycle_bin_status())
+    tauri::async_runtime::spawn_blocking(island_system::get_recycle_bin_status)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn empty_recycle_bin(window: tauri::Window) -> Result<(), String> {
+async fn empty_recycle_bin(window: tauri::Window) -> Result<(), String> {
     ensure_window_allowed(
         window.label(),
         &[
@@ -13143,7 +13813,9 @@ fn empty_recycle_bin(window: tauri::Window) -> Result<(), String> {
             "desktop_widgets_*",
         ],
     )?;
-    island_system::empty_recycle_bin()
+    tauri::async_runtime::spawn_blocking(island_system::empty_recycle_bin)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -13343,29 +14015,37 @@ fn open_item_properties(window: tauri::Window, path: String) -> Result<(), Strin
 }
 
 #[tauri::command]
-fn list_clipboard_images(
+async fn list_clipboard_images(
     window: tauri::Window,
 ) -> Result<Vec<island_search::ClipboardImageItem>, String> {
     ensure_window_allowed(window.label(), &["main", "notch_*", "quick_search"])?;
-    Ok(island_search::list_clipboard_images())
+    tauri::async_runtime::spawn_blocking(island_search::list_clipboard_images)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn copy_clipboard_image(window: tauri::Window, id: String) -> Result<(), String> {
+async fn copy_clipboard_image(window: tauri::Window, id: String) -> Result<(), String> {
     ensure_window_allowed(window.label(), &["main", "notch_*", "quick_search"])?;
-    island_search::copy_clipboard_image(&id)
+    tauri::async_runtime::spawn_blocking(move || island_search::copy_clipboard_image(&id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn toggle_clipboard_image_pin(window: tauri::Window, id: String) -> Result<bool, String> {
+async fn toggle_clipboard_image_pin(window: tauri::Window, id: String) -> Result<bool, String> {
     ensure_window_allowed(window.label(), &["main", "notch_*", "quick_search"])?;
-    island_search::toggle_clipboard_image_pin(&id)
+    tauri::async_runtime::spawn_blocking(move || island_search::toggle_clipboard_image_pin(&id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn delete_clipboard_image(window: tauri::Window, id: String) -> Result<(), String> {
+async fn delete_clipboard_image(window: tauri::Window, id: String) -> Result<(), String> {
     ensure_window_allowed(window.label(), &["main", "notch_*", "quick_search"])?;
-    island_search::delete_clipboard_image(&id);
+    tauri::async_runtime::spawn_blocking(move || island_search::delete_clipboard_image(&id))
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -13400,6 +14080,12 @@ async fn capture_window_thumb(
 ) -> Result<Option<String>, String> {
     ensure_window_allowed(window.label(), &["dock", "overlay_full", "scene_strip"])?;
     let mw = max_w.unwrap_or(320);
+    let sem = THUMB_CAPTURE_SEM
+        .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(2)))
+        .clone();
+    let Ok(_permit) = sem.acquire_owned().await else {
+        return Ok(None);
+    };
     Ok(
         tauri::async_runtime::spawn_blocking(move || island_shell::capture_window_thumb_b64(hwnd, mw))
             .await
@@ -13409,16 +14095,16 @@ async fn capture_window_thumb(
 }
 
 #[tauri::command]
-fn activate_window(
+async fn activate_window(
     window: tauri::Window,
     hwnd: isize,
     toggle_minimize: Option<bool>,
 ) -> Result<bool, String> {
     ensure_window_allowed(window.label(), &["dock", "overlay_full"])?;
-    Ok(island_shell::activate_window(
-        hwnd,
-        toggle_minimize.unwrap_or(false),
-    ))
+    let toggle = toggle_minimize.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || island_shell::activate_window(hwnd, toggle))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -13480,11 +14166,13 @@ fn exec_app_menu_shortcut(
 }
 
 #[tauri::command]
-fn list_virtual_desktops(
+async fn list_virtual_desktops(
     window: tauri::Window,
 ) -> Result<island_shell::VirtualDesktopsInfo, String> {
     ensure_window_allowed(window.label(), &["overlay_full"])?;
-    Ok(island_shell::list_virtual_desktops())
+    tauri::async_runtime::spawn_blocking(island_shell::list_virtual_desktops)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -13495,27 +14183,34 @@ fn virtual_desktop_action(window: tauri::Window, action: String) -> Result<(), S
 }
 
 #[tauri::command]
-fn scene_focus_window(
+async fn scene_focus_window(
     window: tauri::Window,
     hwnd: isize,
     group: Option<bool>,
 ) -> Result<(), String> {
     ensure_window_allowed(window.label(), &["scene_strip"])?;
-    island_shell::scene_focus_window(std::process::id(), hwnd, group.unwrap_or(false));
-    Ok(())
+    let pid = std::process::id();
+    let grp = group.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || island_shell::scene_focus_window(pid, hwnd, grp))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn scene_tuck_all(window: tauri::Window) -> Result<(), String> {
+async fn scene_tuck_all(window: tauri::Window) -> Result<(), String> {
     ensure_window_allowed(window.label(), &["scene_strip"])?;
-    island_shell::scene_tuck_all(std::process::id());
-    Ok(())
+    let pid = std::process::id();
+    tauri::async_runtime::spawn_blocking(move || island_shell::scene_tuck_all(pid))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn scene_unpark_all(window: tauri::Window) -> Result<usize, String> {
+async fn scene_unpark_all(window: tauri::Window) -> Result<usize, String> {
     ensure_window_allowed(window.label(), &["scene_strip", "settings"])?;
-    Ok(island_shell::scene_unpark_all())
+    tauri::async_runtime::spawn_blocking(island_shell::scene_unpark_all)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // 0 = tắt, 1 = tự ẩn Windows (lia chuột mở lên + tương thích Kính), 2 = ẩn hoàn toàn + tự ẩn, 3 = ẩn hoàn toàn không bật tự ẩn (an toàn đa màn)
@@ -13575,9 +14270,11 @@ fn set_clipboard_keep(window: tauri::Window, keep: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn clear_clipboard_images(window: tauri::Window, include_pinned: bool) -> Result<usize, String> {
+async fn clear_clipboard_images(window: tauri::Window, include_pinned: bool) -> Result<usize, String> {
     ensure_window_allowed(window.label(), &["main", "notch_*", "settings"])?;
-    Ok(island_search::clear_clipboard_images(include_pinned))
+    tauri::async_runtime::spawn_blocking(move || island_search::clear_clipboard_images(include_pinned))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 const TASKBAR_GLASS_ALLOWED_WINDOWS: &[&str] = &["settings", "main"];
@@ -13732,11 +14429,40 @@ async fn restore_taskbar_glass(window: tauri::Window) -> Result<serde_json::Valu
     .map_err(|e| e.to_string())?
 }
 
-fn apply_island_visible(app: &tauri::AppHandle, visible: bool) {
-    ISLAND_VISIBLE.store(visible, Ordering::Relaxed);
+fn is_notch_window_label(label: &str) -> bool {
+    label == "main" || label.starts_with("notch_")
+}
+
+fn any_notch_window_visible(app: &tauri::AppHandle) -> bool {
     let notches = ACTIVE_NOTCHES.lock().map(|l| l.clone()).unwrap_or_default();
-    for n in notches {
-        if let Some(w) = app.get_webview_window(&n.label) {
+    let mut labels: Vec<String> = notches.into_iter().map(|n| n.label).collect();
+    for lbl in app.webview_windows().keys() {
+        if is_notch_window_label(lbl) && !labels.iter().any(|x| x == lbl) {
+            labels.push(lbl.clone());
+        }
+    }
+    labels.into_iter().any(|lbl| {
+        app.get_webview_window(&lbl)
+            .is_some_and(|w| w.is_visible().unwrap_or(false))
+    })
+}
+
+fn apply_island_visible(app: &tauri::AppHandle, visible: bool) {
+    ISLAND_VISIBLE.store(visible, Ordering::Release);
+    let notches = ACTIVE_NOTCHES.lock().map(|l| l.clone()).unwrap_or_default();
+    let mut labels: Vec<String> = notches.into_iter().map(|n| n.label).collect();
+    if !labels.iter().any(|x| x == "main") {
+        labels.push("main".to_string());
+    }
+    if !visible {
+        for lbl in app.webview_windows().keys() {
+            if is_notch_window_label(lbl) && !labels.iter().any(|x| x == lbl) {
+                labels.push(lbl.clone());
+            }
+        }
+    }
+    for lbl in labels {
+        if let Some(w) = app.get_webview_window(&lbl) {
             if visible {
                 let _ = w.show();
                 enforce_window_click_through(&w, true);
@@ -13861,7 +14587,7 @@ async fn sync_shell_windows(
         let _ = tauri::async_runtime::spawn_blocking(island_shell::scene_unpark_all).await;
     }
     if let Some(vis) = enable_island {
-        if vis != ISLAND_VISIBLE.load(Ordering::Relaxed) {
+        if vis != ISLAND_VISIBLE.load(Ordering::Acquire) || (!vis && any_notch_window_visible(&app)) {
             apply_island_visible(&app, vis);
         }
     }
@@ -13870,6 +14596,14 @@ async fn sync_shell_windows(
         .and_then(|w| w.primary_monitor().ok().flatten().or_else(|| w.current_monitor().ok().flatten()));
     let Some(m) = m_opt else { return Ok(()) };
 
+    if let Ok(mut g) = DECK_MONITOR_SCOPE.lock() {
+        *g = deck_monitor
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("primary")
+            .to_string();
+    }
     if enable_rail {
         ensure_shell_window(&app, "rail", "rail.html", &m);
     } else {
@@ -14129,7 +14863,7 @@ fn sync_all_widget_windows_with_override(app_handle: &tauri::AppHandle, enable_o
 
 fn sync_all_widget_windows_impl(app_handle: &tauri::AppHandle, enable_override: Option<bool>) {
     let base_dir = data_base_dir();
-    let enabled = enable_override.unwrap_or_else(|| read_enable_widgets_setting(&base_dir) != Some(false));
+    let enabled = enable_override.unwrap_or_else(|| read_enable_widgets_setting(&base_dir) == Some(true));
     if !enabled {
         destroy_all_widget_windows(app_handle);
         return;
@@ -14235,6 +14969,48 @@ fn collect_all_monitor_viewports(app_handle: &tauri::AppHandle) -> Vec<island_th
         scale_factor: 1.0,
         monitor_index: 0,
     }]
+}
+
+fn read_enable_island_setting(base_dir: &Path) -> Option<bool> {
+    let raw = std::fs::read_to_string(base_dir.join("settings.txt")).ok()?;
+    let val: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{FEFF}')).ok()?;
+    val.get("enableIsland").and_then(|v| v.as_bool())
+}
+
+fn write_enable_island_setting(app_handle: &tauri::AppHandle, base_dir: &Path, enabled: bool) {
+    let path = base_dir.join("settings.txt");
+    let mut obj = match std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|r| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(r.trim_start_matches('\u{FEFF}')).ok())
+    {
+        Some(m) => m,
+        None => serde_json::Map::new(),
+    };
+    obj.insert("enableIsland".to_string(), serde_json::Value::Bool(enabled));
+    if let Ok(bytes) = serde_json::to_vec_pretty(&obj) {
+        let _ = atomic_write_file(&path, &bytes);
+    }
+    let raw_obj = serde_json::to_string(&obj).unwrap_or_else(|_| "{}".to_string());
+    let emit_obj = scrub_settings_value_for_emit(&raw_obj);
+    emit_to_allowed_windows(
+        app_handle,
+        &[
+            "main",
+            "notch_*",
+            "settings",
+            "dock",
+            "rail",
+            "quick_panel",
+            "quick_search",
+            "overlay_full",
+            "desktop_widgets",
+            "desktop_widgets_*",
+            "scene_strip",
+        ],
+        "island-settings",
+        serde_json::json!({ "settings": emit_obj }),
+    );
+    emit_file_changed_notification(app_handle, "settings.txt", None);
 }
 
 fn read_enable_widgets_setting(base_dir: &Path) -> Option<bool> {
@@ -14345,13 +15121,15 @@ async fn list_theme_packs(
 }
 
 #[tauri::command]
-fn get_active_theme_state(window: tauri::Window) -> Result<island_themes::ActiveThemeState, String> {
+async fn get_active_theme_state(window: tauri::Window) -> Result<island_themes::ActiveThemeState, String> {
     ensure_window_allowed(
         window.label(),
         &["main", "notch_*", "settings", "desktop_widgets*"],
     )?;
     let base_dir = data_base_dir();
-    Ok(island_themes::load_active_theme_state(&base_dir))
+    tauri::async_runtime::spawn_blocking(move || island_themes::load_active_theme_state(&base_dir))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -14476,11 +15254,13 @@ async fn apply_theme_pack(
     pause_on_battery: Option<bool>,
     monitor_index: Option<usize>,
     target_monitor_ids: Option<Vec<String>>,
+    keep_widgets: Option<bool>,
 ) -> Result<island_themes::ThemeApplyResult, String> {
     ensure_window_allowed(
         window.label(),
         &["main", "notch_*", "settings", "desktop_widgets*"],
     )?;
+    let keep_w = keep_widgets.unwrap_or(false);
     let base_dir = data_base_dir();
     let all_mons = collect_all_monitor_viewports(&app_handle);
     let vp = if let Some(first_id) = target_monitor_ids.as_ref().and_then(|ids| ids.first()) {
@@ -14499,8 +15279,15 @@ async fn apply_theme_pack(
     let prev_widgets_mon = current_widgets_monitor_index(&app_handle);
     let base_for_worker = base_dir.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
-        let _guard = WIDGET_FILE_LOCK.lock().map_err(|_| "Widget data lock error")?;
-        island_themes::apply_theme_packs_to_monitors(
+        let _theme_guard = THEME_APPLY_LOCK
+            .lock()
+            .map_err(|_| "Theme apply lock error")?;
+        let _widget_guard = if !keep_w {
+            Some(WIDGET_FILE_LOCK.lock().map_err(|_| "Widget data lock error")?)
+        } else {
+            None
+        };
+        island_themes::apply_theme_packs_to_monitors_with_options(
             &base_for_worker,
             &pack_id,
             mode.as_deref(),
@@ -14513,16 +15300,19 @@ async fn apply_theme_pack(
             vp,
             target_monitor_ids.as_deref(),
             &all_mons,
+            keep_w,
         )
     })
     .await
     .map_err(|e| e.to_string())??;
 
-    if prev_enable_widgets != Some(true) {
-        write_enable_widgets_setting(&app_handle, &base_dir, true);
+    if !keep_w {
+        if prev_enable_widgets != Some(true) {
+            write_enable_widgets_setting(&app_handle, &base_dir, true);
+        }
+        sync_all_widget_windows(&app_handle);
     }
-    sync_all_widget_windows(&app_handle);
-    emit_theme_sync_events(&app_handle, &base_dir, &res.state, true);
+    emit_theme_sync_events(&app_handle, &base_dir, &res.state, !keep_w);
     Ok(res)
 }
 
@@ -14638,10 +15428,16 @@ async fn stop_video_wallpaper(
 fn setup_system_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle();
 
-    let title_item = MenuItem::with_id(handle, "title", "Nimovay v1.0.1", false, None::<&str>)?;
+    let title_item = MenuItem::with_id(handle, "title", "Nimovay v1.0.2", false, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(handle)?;
     let search_item = MenuItem::with_id(handle, "quick_search", "Quick Search (Ctrl+Space)", true, None::<&str>)?;
     let panel_item = MenuItem::with_id(handle, "quick_panel", "Quick Panel (Ctrl+Alt+C)", true, None::<&str>)?;
+    let keep_awake_item = MenuItem::with_id(handle, "keep_awake", "Giữ màn hình sáng: Tắt", true, None::<&str>)?;
+    let _ = TRAY_KEEP_AWAKE_ITEM.set(keep_awake_item.clone());
+    let awake_handle = handle.clone();
+    island_system::set_keep_awake_listener(std::sync::Arc::new(move |st| {
+        broadcast_keep_awake_status(&awake_handle, &st);
+    }));
     let widgets_item = MenuItem::with_id(handle, "open_widgets", "Thư viện Desktop Widgets...", true, None::<&str>)?;
     let sep_mid = PredefinedMenuItem::separator(handle)?;
     let settings_item = MenuItem::with_id(handle, "settings", "Mở Cài đặt chi tiết...", true, None::<&str>)?;
@@ -14657,6 +15453,7 @@ fn setup_system_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
             &sep1,
             &search_item,
             &panel_item,
+            &keep_awake_item,
             &widgets_item,
             &sep_mid,
             &settings_item,
@@ -14693,10 +15490,22 @@ fn setup_system_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
                         let _ = toggle_overlay_internal(h, "quick_panel".into()).await;
                     });
                 }
+                "keep_awake" => {
+                    let st = island_system::toggle_keep_awake();
+                    broadcast_keep_awake_status(app, &st);
+                }
                 "open_widgets" => {
                     let h = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        sync_all_widget_windows(&h);
+                        let base_dir = data_base_dir();
+                        let had_window = h.get_webview_window("desktop_widgets").is_some();
+                        if read_enable_widgets_setting(&base_dir) != Some(true) {
+                            write_enable_widgets_setting(&h, &base_dir, true);
+                        }
+                        sync_all_widget_windows_with_override(&h, Some(true));
+                        if !had_window {
+                            tokio::time::sleep(Duration::from_millis(400)).await;
+                        }
                         emit_to_allowed_windows(
                             &h,
                             &["desktop_widgets"],
@@ -14715,8 +15524,12 @@ fn setup_system_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
                     let _ = center_top_window_inner(app);
                 }
                 "toggle" => {
-                    let vis = !ISLAND_VISIBLE.load(Ordering::Relaxed);
+                    let vis = !ISLAND_VISIBLE.load(Ordering::Acquire);
                     apply_island_visible(app, vis);
+                    let h = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        write_enable_island_setting(&h, &data_base_dir(), vis);
+                    });
                 }
                 "recover" => {
                     TASKBAR_DESIRED_MODE.store(0, Ordering::Relaxed);
@@ -14796,6 +15609,9 @@ fn dispatch_hotkey_id(app: &tauri::AppHandle, own_hwnd: isize, id: i32) {
     let own_pid = std::process::id();
     match id {
         1 | 2 => {
+            if !ISLAND_VISIBLE.load(Ordering::Acquire) {
+                return;
+            }
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
                 enforce_window_click_through(&w, false);
@@ -14809,6 +15625,9 @@ fn dispatch_hotkey_id(app: &tauri::AppHandle, own_hwnd: isize, id: i32) {
             );
         }
         3 => {
+            if !ISLAND_VISIBLE.load(Ordering::Acquire) {
+                return;
+            }
             let mut own_cap: Vec<isize> = vec![own_hwnd];
             // Do not hold ACTIVE_NOTCHES while hwnd() waits for the UI thread.
             let notches = ACTIVE_NOTCHES.lock().map(|n| n.clone()).unwrap_or_default();
@@ -14840,6 +15659,9 @@ fn dispatch_hotkey_id(app: &tauri::AppHandle, own_hwnd: isize, id: i32) {
             island_colorpick::start(app.clone());
         }
         5 => {
+            if !ISLAND_VISIBLE.load(Ordering::Acquire) {
+                return;
+            }
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
                 enforce_window_click_through(&w, false);
@@ -14910,11 +15732,19 @@ fn schedule_post_wake_recovery(settle_ms: u64) {
 }
 
 fn reposition_shell_and_notches(h_topo: &tauri::AppHandle) {
+    let deck_scope = DECK_MONITOR_SCOPE
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "primary".to_string());
     if let Some(prim) = h_topo
         .get_webview_window("main")
         .and_then(|w| w.primary_monitor().ok().flatten())
     {
-        for slbl in ["dock", "rail", "scene_strip"] {
+        if let Some(dock_w) = h_topo.get_webview_window("dock") {
+            let deck_m = resolve_deck_target_monitor(h_topo, Some(&deck_scope), &prim);
+            position_shell_window(&dock_w, "dock", &deck_m);
+        }
+        for slbl in ["rail", "scene_strip"] {
             if let Some(sw) = h_topo.get_webview_window(slbl) {
                 position_shell_window(&sw, slbl, &prim);
             }
@@ -15091,16 +15921,8 @@ unsafe extern "system" fn win_event_hook_proc(
     _ideventthread: u32,
     _dwmseventtime: u32,
 ) {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        EVENT_OBJECT_CREATE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW};
     if !hwnd.0.is_null() {
-        if event == EVENT_OBJECT_LOCATIONCHANGE {
-            if idobject == 0 && idchild == 0 && unsafe { GetForegroundWindow() } == hwnd {
-                WINDOW_EVENT_DIRTY.store(true, Ordering::Release);
-            }
-            return;
-        }
         if event < 0x8000 || (idobject == 0 && idchild == 0) {
             WINDOW_EVENT_DIRTY.store(true, Ordering::Release);
             if (event == EVENT_OBJECT_CREATE || event == EVENT_OBJECT_SHOW)
@@ -15138,9 +15960,8 @@ fn spawn_win_events_thread(app: tauri::AppHandle, own_hwnd: isize) {
             use windows::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
             use windows::Win32::UI::WindowsAndMessaging::{
                 CreateWindowExW, DestroyWindow, DispatchMessageW, EVENT_OBJECT_CLOAKED,
-                EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE,
-                EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED,
-                EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+                EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW,
+                EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
                 EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, GetMessageW, HWND_MESSAGE,
                 MSG, RegisterClassExW, RegisterWindowMessageW, TranslateMessage, WINDOW_EX_STYLE,
                 WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WNDCLASSEXW,
@@ -15225,7 +16046,6 @@ fn spawn_win_events_thread(app: tauri::AppHandle, own_hwnd: isize) {
                     (EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY),
                     (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE),
                     (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
-                    (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
                 ];
                 let mut hooks: Vec<HWINEVENTHOOK> = Vec::with_capacity(hook_ranges.len());
                 for (lo, hi_ev) in hook_ranges {
@@ -15274,6 +16094,25 @@ fn spawn_win_events_thread(app: tauri::AppHandle, own_hwnd: isize) {
         });
 }
 
+fn next_high_system_load_state(
+    cpu_pct: u8,
+    ram_pct: u8,
+    currently_high: bool,
+    high_streak: u8,
+) -> (bool, u8) {
+    if ram_pct >= 92 {
+        return (true, high_streak.saturating_add(1).min(10));
+    }
+    if cpu_pct >= 85 {
+        let streak = high_streak.saturating_add(1).min(10);
+        return (currently_high || streak >= 2, streak);
+    }
+    if currently_high && cpu_pct < 70 && ram_pct < 86 {
+        return (false, 0);
+    }
+    (currently_high, 0)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     kill_previous_island_instances();
@@ -15285,11 +16124,10 @@ pub fn run() {
             std::env::set_var(
                 "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
                 concat!(
-                    "--renderer-process-limit=1 ",
-                    "--js-flags=--max-old-space-size=96 ",
-                    "--disk-cache-size=1048576 ",
-                    "--media-cache-size=1048576 ",
-                    "--disable-gpu-shader-disk-cache ",
+                    "--renderer-process-limit=3 ",
+                    "--js-flags=--max-old-space-size=256 ",
+                    "--disk-cache-size=16777216 ",
+                    "--media-cache-size=16777216 ",
                     "--disable-features=msWebOOUI,msPdfOOUI,Translate,AutofillServerCommunication,OptimizationHints,MediaRouter,DialMediaRouteProvider,SpareRendererForSitePerProcess,BackForwardCache ",
                     "--disable-background-networking ",
                     "--disable-component-update ",
@@ -15514,9 +16352,14 @@ pub fn run() {
             island_calendar::start_google_calendar_auto_sync_loop(app.handle().clone());
 
             let _ = setup_system_tray(app);
+            let start_island_vis = read_enable_island_setting(&base_dir) != Some(false);
+            ISLAND_VISIBLE.store(start_island_vis, Ordering::Release);
             if let Some(window) = app.get_webview_window("main") {
                 apply_island_icon(&window);
-                apply_webview_low_memory(&window);
+                apply_webview_memory_level(
+                    &window,
+                    !start_island_vis && AUTO_TRIM_MEMORY.load(Ordering::Relaxed),
+                );
                 let start_mon = window
                     .primary_monitor()
                     .ok()
@@ -15526,6 +16369,9 @@ pub fn run() {
                     apply_monitor_to_main(&window, &monitor);
                 }
                 enforce_window_click_through(&window, true);
+                if !start_island_vis {
+                    let _ = window.hide();
+                }
                 let own_hwnd: isize = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
                 let app_for_thread = app.handle().clone();
 
@@ -15607,6 +16453,8 @@ pub fn run() {
                             let mut last_wifi_sample = Instant::now();
                             let mut was_fs = false;
                             let mut first_tel_tick = true;
+                            let mut high_load_active = false;
+                            let mut high_load_streak = 0u8;
 
                             loop {
                                 if APP_EXITING.load(Ordering::Acquire) {
@@ -15696,6 +16544,17 @@ pub fn run() {
                                 };
                                 if just_resumed || last_sys_sample.elapsed() >= sys_interval {
                                     cur_sys = sys_metrics.sample();
+                                    let (next_high, next_streak) = next_high_system_load_state(
+                                        cur_sys.0,
+                                        cur_sys.1,
+                                        high_load_active,
+                                        high_load_streak,
+                                    );
+                                    high_load_streak = next_streak;
+                                    if next_high != high_load_active {
+                                        high_load_active = next_high;
+                                        island_wallpaper::set_high_system_load(high_load_active);
+                                    }
                                     cur_out = island_audio::current_output_name();
                                     cur_bright = island_system::latest_brightness_cached();
                                     last_sys_sample = Instant::now();
@@ -15839,11 +16698,14 @@ pub fn run() {
                     };
                     let mut cached_win_rects: HashMap<String, (f64, f64, f64)> = HashMap::new();
                     let mut cached_shell_wins: HashMap<String, (isize, f64)> = HashMap::new();
+                    let mut cached_own_hwnds: HashMap<String, isize> = HashMap::new();
+                    let mut last_fg_geom: Option<(isize, i32, i32, i32, i32, bool)> = None;
                     let mut last_notches_sig: Vec<(String, i32, i32)> = Vec::new();
                     let mut last_shell_trans: HashMap<String, bool> = HashMap::new();
                     let mut hidden_notch_labels: std::collections::HashSet<String> =
                         std::collections::HashSet::new();
                     let mut shell_fs_hidden = false;
+                    let mut dock_fs_hidden = false;
                     let mut cached_shell_primary_geo: Option<MonGeo> = app_for_thread
                         .get_webview_window("main")
                         .and_then(|w| w.primary_monitor().ok().flatten())
@@ -15946,6 +16808,7 @@ pub fn run() {
                                 last_topo_sig = topo_now;
                                 cached_viewports = vps_now.clone();
                                 cached_shell_wins.clear();
+                                cached_own_hwnds.clear();
                                 cached_win_rects.clear();
                                 cached_shell_primary_geo = app_for_thread
                                     .get_webview_window("main")
@@ -15991,8 +16854,36 @@ pub fn run() {
                                 cached_viewports = vps_now;
                             }
                             // Windows can move/scale a window during sleep without changing monitor identity.
-                            // Audit physical bounds even when the topology signature stays the same.
-                            repair_widget_window_geometry(&app_for_thread, topo_dirty);
+                            // Audit physical bounds off the 16ms cursor thread to avoid duplicate monitor queries.
+                            let has_widget_bindings = WIDGET_WINDOWS_BY_MON
+                                .lock()
+                                .map(|m| m.as_ref().is_some_and(|b| !b.is_empty()))
+                                .unwrap_or(false);
+                            if has_widget_bindings
+                                && !WIDGET_REPAIR_IN_FLIGHT.swap(true, Ordering::AcqRel)
+                            {
+                                let h_rep = app_for_thread.clone();
+                                let force_rep = topo_dirty;
+                                if std::thread::Builder::new()
+                                    .name("island-widget-repair".into())
+                                    .spawn(move || {
+                                        struct WidgetRepairReset;
+                                        impl Drop for WidgetRepairReset {
+                                            fn drop(&mut self) {
+                                                WIDGET_REPAIR_IN_FLIGHT
+                                                    .store(false, Ordering::Release);
+                                            }
+                                        }
+                                        let _reset = WidgetRepairReset;
+                                        if !APP_EXITING.load(Ordering::Acquire) {
+                                            repair_widget_window_geometry(&h_rep, force_rep);
+                                        }
+                                    })
+                                    .is_err()
+                                {
+                                    WIDGET_REPAIR_IN_FLIGHT.store(false, Ordering::Release);
+                                }
+                            }
                         }
 
                         if !display_off_now {
@@ -16082,6 +16973,25 @@ pub fn run() {
                             x: 0.0, y: 0.0, w: 1920.0, h: 1080.0, scale: 1.0,
                         });
                         let shell_primary_geo = cached_shell_primary_geo.unwrap_or(primary_geo);
+                        let deck_scope_now = DECK_MONITOR_SCOPE
+                            .lock()
+                            .map(|g| g.clone())
+                            .unwrap_or_default();
+                        let dock_geo = if !deck_scope_now.is_empty() && deck_scope_now != "primary" {
+                            cached_viewports
+                                .iter()
+                                .find(|vp| vp.stable_id() == deck_scope_now)
+                                .map(|vp| MonGeo {
+                                    x: vp.x as f64,
+                                    y: vp.y as f64,
+                                    w: vp.phys_w as f64,
+                                    h: vp.phys_h as f64,
+                                    scale: vp.scale_factor,
+                                })
+                                .unwrap_or(shell_primary_geo)
+                        } else {
+                            shell_primary_geo
+                        };
 
                         // Coalesced >=180ms on actual WinEvents + 4s safety sweep (replaces 400ms EnumWindows storm)
                         let win_dirty = WINDOW_EVENT_DIRTY.load(Ordering::Acquire);
@@ -16097,29 +17007,55 @@ pub fn run() {
                             last_win_scan = Instant::now();
                             let mut own: Vec<isize> = vec![own_hwnd];
                             for n in &active_notches {
-                                if let Some(w) = app_for_thread.get_webview_window(&n.label) {
-                                    if let Ok(h) = w.hwnd() {
-                                        own.push(h.0 as isize);
-                                    }
+                                if let Some(h) = cached_window_hwnd(
+                                    &app_for_thread,
+                                    &mut cached_own_hwnds,
+                                    &n.label,
+                                ) {
+                                    own.push(h.0 as isize);
                                 }
                             }
-                            for (lbl, sw) in app_for_thread.webview_windows() {
-                                if matches!(
-                                    lbl.as_str(),
-                                    "settings" | "quick_panel" | "quick_search" | "overlay_full" | "dock" | "rail" | "scene_strip"
-                                ) || is_widgets_window_label(&lbl)
-                                {
-                                    if let Ok(h) = sw.hwnd() {
-                                        own.push(h.0 as isize);
-                                    }
+                            let shell_labels: Vec<String> = app_for_thread
+                                .webview_windows()
+                                .keys()
+                                .filter(|lbl| {
+                                    matches!(
+                                        lbl.as_str(),
+                                        "settings"
+                                            | "quick_panel"
+                                            | "quick_search"
+                                            | "overlay_full"
+                                            | "dock"
+                                            | "rail"
+                                            | "scene_strip"
+                                    ) || is_widgets_window_label(lbl)
+                                })
+                                .cloned()
+                                .collect();
+                            for lbl in shell_labels {
+                                if let Some(h) = cached_window_hwnd(
+                                    &app_for_thread,
+                                    &mut cached_own_hwnds,
+                                    &lbl,
+                                ) {
+                                    own.push(h.0 as isize);
                                 }
                             }
 
                             let hide_fs_enabled = HIDE_FULLSCREEN.load(Ordering::Relaxed);
-                            let (covered_mon_ids, mut max_mon_ids, mut all_fs_mon_ids) =
+                            let (raw_covered_mon_ids, mut max_mon_ids, mut all_fs_mon_ids) =
                                 detect_monitor_cover_maximized_and_fullscreen(&own, &cached_viewports);
                             max_mon_ids.sort();
                             max_mon_ids.dedup();
+                            let (_, fg_fs_mon_ids) =
+                                detect_fullscreen_monitor_ids(&own, &cached_viewports);
+                            all_fs_mon_ids.extend(fg_fs_mon_ids);
+                            all_fs_mon_ids.sort();
+                            all_fs_mon_ids.dedup();
+                            let covered_mon_ids = merge_covered_and_fullscreen_monitors(
+                                &raw_covered_mon_ids,
+                                &all_fs_mon_ids,
+                            );
                             if covered_mon_ids != last_fs_mon_ids {
                                 last_fs_mon_ids = covered_mon_ids.clone();
                                 if let Ok(mut g) = LAST_COVERED_MONITORS.lock() {
@@ -16140,12 +17076,15 @@ pub fn run() {
                                     &next_wp_pause.1,
                                 );
                                 last_wallpaper_pause_state = Some(next_wp_pause);
+                                emit_to_allowed_windows(
+                                    &app_for_thread,
+                                    &["desktop_widgets", "desktop_widgets_*", "settings"],
+                                    "island-wallpaper-status",
+                                    serde_json::json!({
+                                        "all_wallpaper_statuses": island_wallpaper::get_all_wallpaper_statuses(),
+                                    }),
+                                );
                             }
-                            let (_, fg_fs_mon_ids) =
-                                detect_fullscreen_monitor_ids(&own, &cached_viewports);
-                            all_fs_mon_ids.extend(fg_fs_mon_ids);
-                            all_fs_mon_ids.sort();
-                            all_fs_mon_ids.dedup();
                             let fs_mon_ids = if hide_fs_enabled {
                                 all_fs_mon_ids.clone()
                             } else {
@@ -16169,7 +17108,7 @@ pub fn run() {
                                     }
                                 } else if hidden_fs_widget_labels.remove(wlbl) {
                                     if let Some(dw) = app_for_thread.get_webview_window(wlbl) {
-                                        let _ = dw.show();
+                                        show_shell_window_safe(&dw, wlbl);
                                     }
                                 }
                             }
@@ -16220,13 +17159,24 @@ pub fn run() {
                             let next_shell_fs = is_geo_fs(&shell_primary_geo);
                             if next_shell_fs != shell_fs_hidden {
                                 shell_fs_hidden = next_shell_fs;
-                                for slbl in ["dock", "rail", "scene_strip"] {
+                                for slbl in ["rail", "scene_strip"] {
                                     if let Some(sw) = app_for_thread.get_webview_window(slbl) {
                                         if next_shell_fs {
                                             let _ = sw.hide();
                                         } else {
                                             let _ = sw.show();
                                         }
+                                    }
+                                }
+                            }
+                            let next_dock_fs = is_geo_fs(&dock_geo);
+                            if next_dock_fs != dock_fs_hidden {
+                                dock_fs_hidden = next_dock_fs;
+                                if let Some(sw) = app_for_thread.get_webview_window("dock") {
+                                    if next_dock_fs {
+                                        let _ = sw.hide();
+                                    } else {
+                                        let _ = sw.show();
                                     }
                                 }
                             }
@@ -16308,24 +17258,53 @@ pub fn run() {
                             && TASKBAR_HIDE_RECONCILE_DIRTY.load(Ordering::Acquire)
                             && !island_shell::is_display_wake_settling()
                             && last_tb_hide_reconcile.elapsed() >= Duration::from_millis(1500)
+                            && !TB_RECONCILE_IN_FLIGHT.swap(true, Ordering::AcqRel)
                         {
                             TASKBAR_HIDE_RECONCILE_DIRTY.store(false, Ordering::Release);
                             last_tb_hide_reconcile = Instant::now();
                             if is_taskbar_hide_desired() {
-                                let hide_st =
-                                    island_shell::reconcile_taskbar_hidden(&base_dir, "shell_wake");
-                                let _ = island_shell::dismiss_explorer_autohide_wake_dialog_if_present();
-                                post_sync_tb_hook();
-                                if hide_st.status == "conflict" {
-                                    TASKBAR_DESIRED_MODE.store(0, Ordering::Relaxed);
-                                    TASKBAR_GLASS_DIRTY.store(true, Ordering::Relaxed);
+                                let h_tb = app_for_thread.clone();
+                                let dir_tb = base_dir.clone();
+                                if std::thread::Builder::new()
+                                    .name("island-tb-reconcile".into())
+                                    .spawn(move || {
+                                        struct TbReconcileReset;
+                                        impl Drop for TbReconcileReset {
+                                            fn drop(&mut self) {
+                                                TB_RECONCILE_IN_FLIGHT
+                                                    .store(false, Ordering::Release);
+                                            }
+                                        }
+                                        let _reset = TbReconcileReset;
+                                        if APP_EXITING.load(Ordering::Acquire)
+                                            || DISPLAY_POWER_OFF.load(Ordering::Acquire)
+                                            || !is_taskbar_hide_desired()
+                                        {
+                                            return;
+                                        }
+                                        let hide_st = island_shell::reconcile_taskbar_hidden(
+                                            &dir_tb,
+                                            "shell_wake",
+                                        );
+                                        let _ = island_shell::dismiss_explorer_autohide_wake_dialog_if_present();
+                                        post_sync_tb_hook();
+                                        if hide_st.status == "conflict" {
+                                            TASKBAR_DESIRED_MODE.store(0, Ordering::Relaxed);
+                                            TASKBAR_GLASS_DIRTY.store(true, Ordering::Relaxed);
+                                        }
+                                        emit_to_allowed_windows(
+                                            &h_tb,
+                                            &["settings", "main"],
+                                            "island-taskbar-hide-status",
+                                            hide_st,
+                                        );
+                                    })
+                                    .is_err()
+                                {
+                                    TB_RECONCILE_IN_FLIGHT.store(false, Ordering::Release);
                                 }
-                                emit_to_allowed_windows(
-                                    &app_for_thread,
-                                    &["settings", "main"],
-                                    "island-taskbar-hide-status",
-                                    hide_st,
-                                );
+                            } else {
+                                TB_RECONCILE_IN_FLIGHT.store(false, Ordering::Release);
                             }
                         }
 
@@ -16354,7 +17333,7 @@ pub fn run() {
                             continue;
                         }
 
-                        // Ngôn ngữ nhập liệu + báo Rail khi đổi cửa sổ foreground (thuần GetForegroundWindow nhẹ)
+                        // Ngôn ngữ nhập liệu + dò đổi vị trí foreground thay EVENT_OBJECT_LOCATIONCHANGE (thuần Win32 nhẹ)
                         let mut lang_update: Option<String> = None;
                         if win_dirty || last_lang_check.elapsed() >= Duration::from_millis(300) {
                             last_lang_check = Instant::now();
@@ -16364,6 +17343,22 @@ pub fn run() {
                                     let mut fg_pid = 0u32;
                                     let tid = GetWindowThreadProcessId(fg, Some(&mut fg_pid));
                                     let fg_hwnd = fg.0 as isize;
+                                    let mut fg_rect = RECT::default();
+                                    let fg_zoomed = windows::Win32::UI::WindowsAndMessaging::IsZoomed(fg).as_bool();
+                                    if GetWindowRect(fg, &mut fg_rect).is_ok() {
+                                        let fg_geom = Some((
+                                            fg_hwnd,
+                                            fg_rect.left,
+                                            fg_rect.top,
+                                            fg_rect.right,
+                                            fg_rect.bottom,
+                                            fg_zoomed,
+                                        ));
+                                        if fg_geom != last_fg_geom {
+                                            last_fg_geom = fg_geom;
+                                            WINDOW_EVENT_DIRTY.store(true, Ordering::Release);
+                                        }
+                                    }
                                     if fg_pid != 0
                                         && fg_pid != std::process::id()
                                         && fg_hwnd != last_rail_fg_hwnd
@@ -16546,7 +17541,18 @@ pub fn run() {
                                 for (slbl, want_ignore) in shell_decisions {
                                     let changed = last_shell_trans.get(&slbl).copied() != Some(want_ignore);
                                     if changed || (shell_sweep_due && !want_ignore) {
-                                        if let Some(sw) = app_for_thread.get_webview_window(&slbl) {
+                                        if let Some((hwnd_raw, _)) = cached_shell_wins.get(&slbl).copied().filter(|(h, _)| unsafe {
+                                            windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(
+                                                windows::Win32::Foundation::HWND(*h as *mut _),
+                                            ))
+                                            .as_bool()
+                                        }) {
+                                            apply_click_through_hwnd_direct(
+                                                windows::Win32::Foundation::HWND(hwnd_raw as *mut _),
+                                                want_ignore,
+                                            );
+                                            last_shell_trans.insert(slbl, want_ignore);
+                                        } else if let Some(sw) = app_for_thread.get_webview_window(&slbl) {
                                             enforce_window_click_through(&sw, want_ignore);
                                             last_shell_trans.insert(slbl, want_ignore);
                                         }
@@ -16555,7 +17561,17 @@ pub fn run() {
                             } else {
                                 for (slbl, prev_ignore) in last_shell_trans.iter_mut() {
                                     if !*prev_ignore {
-                                        if let Some(sw) = app_for_thread.get_webview_window(slbl) {
+                                        if let Some((hwnd_raw, _)) = cached_shell_wins.get(slbl).copied().filter(|(h, _)| unsafe {
+                                            windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(
+                                                windows::Win32::Foundation::HWND(*h as *mut _),
+                                            ))
+                                            .as_bool()
+                                        }) {
+                                            apply_click_through_hwnd_direct(
+                                                windows::Win32::Foundation::HWND(hwnd_raw as *mut _),
+                                                true,
+                                            );
+                                        } else if let Some(sw) = app_for_thread.get_webview_window(slbl) {
                                             enforce_window_click_through(&sw, true);
                                         }
                                         *prev_ignore = true;
@@ -16565,10 +17581,10 @@ pub fn run() {
                         }
 
                         // Edge reveal events cho Smart Dock (đáy màn hình) & Smart Rail (mép trên)
-                        let near_bottom = !shell_fs_hidden
-                            && py >= shell_primary_geo.y + shell_primary_geo.h - 4.0
-                            && px >= shell_primary_geo.x
-                            && px <= shell_primary_geo.x + shell_primary_geo.w;
+                        let near_bottom = !dock_fs_hidden
+                            && py >= dock_geo.y + dock_geo.h - 4.0
+                            && px >= dock_geo.x
+                            && px <= dock_geo.x + dock_geo.w;
                         if near_bottom != last_dock_edge {
                             last_dock_edge = near_bottom;
                             let _ = app_for_thread.emit_to("dock", "island-dock-edge", near_bottom);
@@ -16587,7 +17603,8 @@ pub fn run() {
                             .map(|b| b.clone())
                             .unwrap_or_default();
 
-                        let any_expanded = bounds_map.values().any(|b| b.expanded);
+                        let island_vis_now = ISLAND_VISIBLE.load(Ordering::Acquire);
+                        let any_expanded = island_vis_now && bounds_map.values().any(|b| b.expanded);
 
                         let mut active_window_inside: Option<String> = None;
                         let mut near_any_top = false;
@@ -16596,19 +17613,23 @@ pub fn run() {
                         if rect_sweep_due {
                             last_rect_refresh = Instant::now();
                         }
-                        for notch in &active_notches {
-                            if hidden_notch_labels.contains(&notch.label) {
-                                continue;
-                            }
-                            let b = bounds_map.get(&notch.label).copied().unwrap_or_default();
-                            let need_rect_refresh =
-                                rect_sweep_due || !cached_win_rects.contains_key(&notch.label);
-                            let (center_x, top_y, actual_scale) = if need_rect_refresh {
-                                let mut cx = notch.geo.x + notch.geo.w / 2.0;
-                                let mut ty = notch.geo.y;
-                                let mut sc = notch.geo.scale;
-                                if let Some(w) = app_for_thread.get_webview_window(&notch.label) {
-                                    if let Ok(hwnd) = w.hwnd() {
+                        if island_vis_now {
+                            for notch in &active_notches {
+                                if hidden_notch_labels.contains(&notch.label) {
+                                    continue;
+                                }
+                                let b = bounds_map.get(&notch.label).copied().unwrap_or_default();
+                                let need_rect_refresh =
+                                    rect_sweep_due || !cached_win_rects.contains_key(&notch.label);
+                                let (center_x, top_y, actual_scale) = if need_rect_refresh {
+                                    let mut cx = notch.geo.x + notch.geo.w / 2.0;
+                                    let mut ty = notch.geo.y;
+                                    let mut sc = notch.geo.scale;
+                                    if let Some(hwnd) = cached_window_hwnd(
+                                        &app_for_thread,
+                                        &mut cached_own_hwnds,
+                                        &notch.label,
+                                    ) {
                                         let mut wr = RECT::default();
                                         if unsafe { GetWindowRect(hwnd, &mut wr) }.is_ok()
                                             && wr.right > wr.left
@@ -16618,25 +17639,34 @@ pub fn run() {
                                             sc = (((wr.right - wr.left) as f64) / 860.0).max(0.5);
                                         }
                                     }
-                                }
-                                cached_win_rects.insert(notch.label.clone(), (cx, ty, sc));
-                                (cx, ty, sc)
-                            } else {
-                                *cached_win_rects.get(&notch.label).unwrap_or(&(
-                                    notch.geo.x + notch.geo.w / 2.0,
-                                    notch.geo.y,
-                                    notch.geo.scale,
-                                ))
-                            };
+                                    cached_win_rects.insert(notch.label.clone(), (cx, ty, sc));
+                                    (cx, ty, sc)
+                                } else {
+                                    *cached_win_rects.get(&notch.label).unwrap_or(&(
+                                        notch.geo.x + notch.geo.w / 2.0,
+                                        notch.geo.y,
+                                        notch.geo.scale,
+                                    ))
+                                };
 
-                            let (hit_inside, hit_near_top) =
-                                notch_hit_test(b, center_x, top_y, actual_scale, px, py);
-                            if hit_near_top {
-                                near_any_top = true;
+                                let (hit_inside, hit_near_top) =
+                                    notch_hit_test(b, center_x, top_y, actual_scale, px, py);
+                                if hit_near_top {
+                                    near_any_top = true;
+                                }
+                                if hit_inside {
+                                    active_window_inside = Some(notch.label.clone());
+                                    break;
+                                }
                             }
-                            if hit_inside {
-                                active_window_inside = Some(notch.label.clone());
-                                break;
+                        } else if rect_sweep_due {
+                            for notch in &active_notches {
+                                if let Some(w) = app_for_thread.get_webview_window(&notch.label) {
+                                    if w.is_visible().unwrap_or(false) {
+                                        enforce_window_click_through(&w, true);
+                                        let _ = w.hide();
+                                    }
+                                }
                             }
                         }
 
@@ -16668,20 +17698,22 @@ pub fn run() {
                                 break;
                             }
                             let lbl = notch_item.label.as_str();
-                            if let Some(w) = app_for_thread.get_webview_window(lbl) {
+                            if let Some(hwnd) = cached_window_hwnd(
+                                &app_for_thread,
+                                &mut cached_own_hwnds,
+                                lbl,
+                            ) {
                                 let should_ignore = active_window_inside.as_deref() != Some(lbl);
                                 let mut need_apply = transition_changed;
                                 if !need_apply {
-                                    if let Ok(hwnd) = w.hwnd() {
-                                        let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
-                                        let is_trans = (ex & (WS_EX_TRANSPARENT.0 as isize)) != 0;
-                                        if is_trans != should_ignore {
-                                            need_apply = true;
-                                        }
+                                    let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+                                    let is_trans = (ex & (WS_EX_TRANSPARENT.0 as isize)) != 0;
+                                    if is_trans != should_ignore {
+                                        need_apply = true;
                                     }
                                 }
                                 if need_apply {
-                                    enforce_window_click_through(&w, should_ignore);
+                                    apply_click_through_hwnd_direct(hwnd, should_ignore);
                                 }
                             }
                         }
@@ -16956,6 +17988,8 @@ pub fn run() {
             set_notch_monitors,
             set_hide_fullscreen,
             set_wallpaper_pause_policy,
+            get_keep_awake_status,
+            set_keep_awake,
             broadcast_pet_state,
             open_settings_window,
             open_music_window,
@@ -16994,6 +18028,16 @@ pub fn run() {
             start_lan_send,
             stop_lan_send,
             quick_file_action,
+            set_quick_look_enabled,
+            get_quick_look_status,
+            quick_look_preview_path,
+            inspect_convert_targets,
+            convert_shelf_files,
+            cancel_file_convert,
+            start_native_drag_out,
+            capture_internal_screenshot,
+            list_recent_screenshots,
+            open_screenshots_folder,
             pick_screen_color,
             get_radio_states,
             set_radio_state,
@@ -17088,6 +18132,35 @@ pub fn run() {
 #[cfg(test)]
 mod island_tests {
     use super::*;
+
+    #[test]
+    fn lyrics_cache_keeps_recording_labels_even_when_cleaner_removes_brackets() {
+        for video_id in [None, Some("abcdefghijk")] {
+            assert_ne!(lyrics_cache_key("Song", "Singer", 198.0, video_id),
+                lyrics_cache_key("Song (Lofi)", "Singer", 198.0, video_id));
+        }
+    }
+
+    #[test]
+    fn lyrics_queries_credit_embedded_artist_and_keep_recording_version() {
+        assert_eq!(lyrics_query_metadata("Nắng Dưới Chân Mây |Lofi -|- Nguyễn Hữu Kha", "Olise"),
+            ("Nắng Dưới Chân Mây Lofi".into(), "Nguyễn Hữu Kha".into()));
+        assert_eq!(lyrics_query_metadata("Singer - Song", "Singer"), ("Song".into(), "Singer".into()));
+        assert_eq!(lyrics_query_metadata("Song - Singer", "Singer"), ("Song".into(), "Singer".into()));
+    }
+
+    #[test]
+    fn lyrics_single_lofi_track_uses_rich_providers() {
+        assert!(!lyrics_title_is_playlist("Nắng Dưới Chân Mây |Lofi -|- Nguyễn Hữu Kha", 198.0));
+        assert!(lyrics_title_is_playlist("Lofi playlist", 1800.0));
+        assert!(lyrics_title_is_playlist("Tổng hợp nhạc", 280.0));
+    }
+
+    #[test]
+    fn lyrics_cache_reloads_after_playback_duration_is_corrected() {
+        assert_ne!(lyrics_cache_key("song", "artist", 240.0, Some("abcdefghijk")),
+                   lyrics_cache_key("song", "artist", 260.0, Some("abcdefghijk")));
+    }
 
     #[test]
     fn display_power_notification_handles_off_on_dim_and_ignores_other_settings() {
@@ -18203,6 +19276,13 @@ mod wallpaper_cover_tests {
             (true, covered)
         );
         assert_eq!(compute_wallpaper_pause_target(WALLPAPER_PAUSE_ALL, &[]), (false, vec![]));
+
+        let merged = merge_covered_and_fullscreen_monitors(&[], &["MON:B".to_string(), "MON:B".to_string()]);
+        assert_eq!(merged, vec!["MON:B".to_string()]);
+        assert_eq!(
+            compute_wallpaper_pause_target(WALLPAPER_PAUSE_ALL, &merged),
+            (true, vec!["MON:B".to_string()])
+        );
     }
 
     #[test]
@@ -18893,6 +19973,129 @@ mod wallpaper_cover_tests {
         assert_eq!(arr[1]["name"], "valid_url");
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn embedded_oauth_vault_unseals_and_rejects_tampering() {
+        let master = [0x42u8; 32];
+        let salt = [0x19u8; 16];
+        let share0 = [0x11u8; 32];
+        let share1 = [0x22u8; 32];
+        let share2 = [0x33u8; 32];
+        let mut share3 = [0u8; 32];
+        for i in 0..32 {
+            share3[i] = master[i] ^ share0[i] ^ share1[i] ^ share2[i];
+        }
+        let nonce = [0x7au8; 16];
+        let plaintext = b"sample-oauth-secret-value-for-vault-test";
+        let mut buf = vec![0u8; 192];
+        let len_bytes = (plaintext.len() as u16).to_be_bytes();
+        buf[0] = len_bytes[0];
+        buf[1] = len_bytes[1];
+        buf[2..2 + plaintext.len()].copy_from_slice(plaintext);
+        for (i, b) in buf[2 + plaintext.len()..].iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(37).wrapping_add(13);
+        }
+
+        let enc_key = vault_sha256_parts(&[b"nimovay.oauth.vault.v1.enc", &master, &salt, &[2u8]]);
+        let mac_key = vault_sha256_parts(&[b"nimovay.oauth.vault.v1.mac", &master, &salt, &[2u8]]);
+        for (idx, chunk) in buf.chunks_mut(32).enumerate() {
+            let ks = vault_sha256_parts(&[&enc_key, &nonce, &(idx as u32).to_be_bytes()]);
+            for (b, k) in chunk.iter_mut().zip(ks.iter()) {
+                *b ^= *k;
+            }
+        }
+        let tag = vault_hmac_sha256(&mac_key, &[&[2u8], &nonce, &buf]);
+
+        assert!(
+            !buf.windows(plaintext.len()).any(|w| w == plaintext),
+            "Ciphertext must not contain plaintext bytes"
+        );
+
+        let mut recon = [0u8; 32];
+        for i in 0..32 {
+            recon[i] = share0[i] ^ share1[i] ^ share2[i] ^ share3[i];
+        }
+        assert_eq!(recon, master);
+        assert_eq!(
+            unseal_vault_slot(&recon, &salt, 2, &nonce, &buf, &tag).as_deref(),
+            Some("sample-oauth-secret-value-for-vault-test")
+        );
+
+        let mut bad_ct = buf.clone();
+        bad_ct[5] ^= 0x01;
+        assert!(unseal_vault_slot(&recon, &salt, 2, &nonce, &bad_ct, &tag).is_none());
+
+        let mut bad_nonce = nonce;
+        bad_nonce[0] ^= 0x80;
+        assert!(unseal_vault_slot(&recon, &salt, 2, &bad_nonce, &buf, &tag).is_none());
+
+        let mut bad_tag = tag;
+        bad_tag[31] ^= 0x01;
+        assert!(unseal_vault_slot(&recon, &salt, 2, &nonce, &buf, &bad_tag).is_none());
+
+        let mut bad_master = recon;
+        bad_master[0] ^= 0x01;
+        assert!(unseal_vault_slot(&bad_master, &salt, 2, &nonce, &buf, &tag).is_none());
+
+        if embedded_vault::VAULT_PRESENT {
+            let (cid, csec) = decrypt_embedded_google_oauth_creds();
+            assert!(!cid.is_empty(), "Active vault Client ID must unseal");
+            assert!(!csec.is_empty(), "Active vault Client Secret must unseal");
+            assert!(
+                !embedded_vault::GOOGLE_CSEC_CT
+                    .windows(csec.len().min(12))
+                    .any(|w| w == &csec.as_bytes()[..csec.len().min(12)]),
+                "Embedded ciphertext must never expose plaintext substring"
+            );
+        }
+    }
+
+    #[test]
+    fn widget_zorder_preserves_notopmost_and_clamps_others_to_bottom() {
+        let notopmost = windows::Win32::UI::WindowsAndMessaging::HWND_NOTOPMOST.0 as isize;
+        let bottom = windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM.0 as isize;
+        let topmost = windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST.0 as isize;
+        let top = windows::Win32::UI::WindowsAndMessaging::HWND_TOP.0 as isize;
+
+        assert_eq!(resolve_widget_zorder_insert_after(false, notopmost), notopmost);
+        assert_eq!(resolve_widget_zorder_insert_after(false, topmost), bottom);
+        assert_eq!(resolve_widget_zorder_insert_after(false, top), bottom);
+        assert_eq!(resolve_widget_zorder_insert_after(true, topmost), topmost);
+        assert_eq!(resolve_widget_zorder_insert_after(true, top), top);
+    }
+
+    #[test]
+    fn enable_island_and_widgets_setting_defaults() {
+        let temp = std::env::temp_dir().join(format!("nimovay-settings-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(&temp).unwrap();
+
+        assert_eq!(read_enable_island_setting(&temp), None);
+        assert_eq!(read_enable_widgets_setting(&temp), None);
+        assert!(read_enable_island_setting(&temp) != Some(false));
+        assert!(read_enable_widgets_setting(&temp) != Some(true));
+
+        std::fs::write(temp.join("settings.txt"), r#"{"enableIsland":false}"#).unwrap();
+        assert_eq!(read_enable_island_setting(&temp), Some(false));
+        assert_eq!(read_enable_widgets_setting(&temp), None);
+
+        std::fs::write(temp.join("settings.txt"), r#"{"enableIsland":true,"enableWidgets":true}"#).unwrap();
+        assert_eq!(read_enable_island_setting(&temp), Some(true));
+        assert_eq!(read_enable_widgets_setting(&temp), Some(true));
+
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn high_system_load_hysteresis_transitions_cleanly() {
+        assert_eq!(next_high_system_load_state(90, 50, false, 0), (false, 1));
+        assert_eq!(next_high_system_load_state(90, 50, false, 1), (true, 2));
+        assert_eq!(next_high_system_load_state(40, 92, false, 0), (true, 1));
+        // Stays high inside hysteresis band (70..84 CPU)
+        assert_eq!(next_high_system_load_state(75, 60, true, 2), (true, 0));
+        // Drops when CPU < 70 and RAM < 86
+        assert_eq!(next_high_system_load_state(65, 80, true, 0), (false, 0));
     }
 }
 

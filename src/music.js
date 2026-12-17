@@ -31,7 +31,7 @@ document.querySelectorAll('[data-icon]').forEach(e=>e.replaceChildren(icon(e.dat
 function element(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;}
 function button(label,ico,callback,cls='icon-button'){const b=element('button',cls);b.type='button';b.title=label;b.setAttribute('aria-label',label);if(ico)b.append(icon(ico));else b.textContent=label;b.addEventListener('click',callback);return b;}
 function safeUrl(raw,art=false){try{const u=new URL(raw);if(u.protocol!=='https:')return null;const h=u.hostname.toLowerCase();return (art ? /(^|\.)sndcdn\.com$/.test(h)||/^(lh3\.googleusercontent\.com|i\.ytimg\.com|yt3\.ggpht\.com|yt3\.googleusercontent\.com)$/.test(h) : h==='soundcloud.com'||/^(music\.youtube\.com|www\.youtube\.com|youtube\.com|m\.youtube\.com|youtu\.be)$/.test(h))?u.href:null;}catch{return null;}}
-function artwork(track,cls='track-art'){
+function artwork(track,cls='track-art',highResolution=false){
   const box=element('div',cls);
   const seed=String(track?.id||track?.title||'Nimovay');
   const hue=[...seed].reduce((hash,char)=>(hash*31+char.charCodeAt(0))%360,0);
@@ -39,10 +39,10 @@ function artwork(track,cls='track-art'){
   box.append(icon('note'));
   const safe=safeUrl(track?.artwork_url,true);
   if(safe){
-    const img=new Image();img.alt='';img.loading='lazy';img.decoding='async';
+    const img=new Image();img.alt='';img.loading=highResolution?'eager':'lazy';img.decoding='async';
     let host='';try{host=new URL(safe).hostname;}catch{}
-    img.src=/(^|\.)sndcdn\.com$/i.test(host)?safe.replace(/-large(?=\.[a-z]+(?:\?|$))/i,'-t500x500'):safe;
-    img.addEventListener('error',()=>box.replaceChildren(icon('note')),{once:true});box.replaceChildren(img);
+    img.src=/(^|\.)sndcdn\.com$/i.test(host)?safe.replace(highResolution?/-(?:large|t\d+x\d+|crop)(?=\.[a-z]+(?:\?|$))/i:/-large(?=\.[a-z]+(?:\?|$))/i,'-t500x500'):safe;
+    img.addEventListener('error',()=>{if(img.src!==safe)img.src=safe;else box.replaceChildren(icon('note'));});box.replaceChildren(img);
   }
   return box;
 }
@@ -274,8 +274,15 @@ function createTrackRow(t,i,collection=tracks,cardMode=false){
     const meta=element('div','track-meta');const title=button(t.title,null,()=>playTrack(t,false,collection),'track-title');const artist=Number.isSafeInteger(t.artist_id)&&t.artist_id>0?button(t.artist,null,()=>window.openMusicArtist?.(t.artist_id),'track-artist artist-link'):element('span','track-artist',t.artist);meta.append(title,artist);if(isYoutubeTrack(t)){const ybadge=element('span','provider-badge','YT');ybadge.title='YouTube Music';meta.append(ybadge);}if(t.is_go_plus){const badge=element('span','go-badge','NGHE THỬ');meta.append(badge);}
     const heart=button('Yêu thích trên Nimovay','heart',()=>fire('favorite',{trackId:t.id}));heart.dataset.favorite=String(t.id);setHeartState(heart,favorite(t.id),false);
     const more=button(`Tùy chọn ${t.title}`,'more',event=>openMenu(event,t));
+    const direct=element('div','track-direct-actions');
+    const add=labeledButton('Playlist','plus',()=>{tracksForPlaylistBulk=null;trackForPlaylist=t.id;openAddDialog();},'track-add');
+    add.setAttribute('aria-label',`Thêm ${t.title} vào playlist`);
+    const enqueue=labeledButton('Xếp hàng','queue',()=>fire('enqueue',{trackId:t.id}),'track-enqueue');
+    enqueue.setAttribute('aria-label',`Thêm ${t.title} vào hàng đợi`);
+    direct.append(add,enqueue);
     if(cardMode){const coverStage=element('div','cover-stage');coverStage.append(artwork(t),play);row.append(coverStage,meta,element('span','track-time',fmt(t.duration_ms/1000)),heart,more);}
     else{row.append(play,artwork(t),meta,element('span','track-time',fmt(t.duration_ms/1000)),heart,more);}
+    row.appendChild(direct);
     return row;
 }
 
@@ -797,7 +804,15 @@ function renderAccount(){
 
 function renderQueue(){const key=JSON.stringify([state.queue.map(t=>[t.id,t.title,t.artist]),state.index]);if(key===queueSignature)return;queueSignature=key;const list=$('queueList');list.replaceChildren();$('queueCount').textContent=String(state.queue.length);state.queue.forEach((t,i)=>{const row=element('div','queue-item');row.classList.toggle('current',i===state.index);const meta=element('div','track-meta');meta.append(button(t.title,null,()=>fire('play_index',{value:i}),'track-title'),element('span','track-artist',t.artist));row.append(artwork(t),meta);if(i!==state.index)row.append(button(`Xóa ${t.title} khỏi hàng đợi`,'close',()=>fire('remove_queue',{value:i})));list.append(row);});if(!state.queue.length)list.append(empty('Hàng đợi đang trống.'));}
 function updatePosition(){if(seeking||document.hidden)return;const duration=Number(state.duration)||(state.current?.duration_ms||0)/1000;const pos=Math.max(0,Math.min(duration,(Number(state.position)||0)+(state.playing&&!state.loading?(performance.now()-stateReceivedAt)/1000:0)));textIfChanged('elapsed',fmt(pos));textIfChanged('duration',fmt(duration));const seekValue=String(duration>0?Math.round(pos/duration*1000):0);if($('seek').value!==seekValue)$('seek').value=seekValue;$('seek').disabled=!state.current||!duration;syncNowLyrics(pos);}
-function acceptState(value){const old=state.current?.id,wasPlaying=state.playing;state={...state,...value};stateReceivedAt=performance.now();window.syncMusicSettings?.();syncTimers();if(document.hidden){transportSignature='';return;}const visualKey=JSON.stringify([state.current,state.playing,state.loading,state.error,state.quality,state.volume,state.repeat,state.shuffle,state.source,state.user,state.auth_busy,state.ytm_user,state.ytm_auth_busy]);const transportChanged=visualKey!==transportSignature;transportSignature=visualKey;if(!transportChanged&&!value.queue&&!value.favorites&&!value.recent&&!value.playlists){updatePosition();return;}const t=state.current;renderAccount();if(value.playlists)renderLocalNavigation();if(value.queue||value.index!==undefined)renderQueue();
+function acceptState(value){
+  const old=state.current?.id,wasPlaying=state.playing;
+  const changedTrack=value.current!==undefined&&value.current?.id!==old;
+  const position=Number.isFinite(value.position)?value.position:changedTrack?0:currentPlaybackPos();
+  state={...state,...value,position};stateReceivedAt=performance.now();window.syncMusicSettings?.();syncTimers();
+  if(document.hidden){transportSignature='';return;}
+  const visualKey=JSON.stringify([state.current,state.playing,state.loading,state.error,state.quality,state.volume,state.repeat,state.shuffle,state.source,state.user,state.auth_busy,state.ytm_user,state.ytm_auth_busy]);const transportChanged=visualKey!==transportSignature;transportSignature=visualKey;
+  if(!transportChanged&&!value.queue&&!value.favorites&&!value.recent&&!value.playlists){updatePosition();if(!$('nowPlaying').hidden&&!$('npLyrics').hidden)loadNowLyrics();return;}
+  const t=state.current;renderAccount();if(value.playlists)renderLocalNavigation();if(value.queue||value.index!==undefined)renderQueue();
   const nextScId=state.user?.id??null, nextYtmName=state.ytm_user?.name??null;
   if(!accountTrackingReady){prevScUserId=nextScId;prevYtmUserName=nextYtmName;accountTrackingReady=true;}
   else{
@@ -1028,7 +1043,7 @@ function renderNowPlaying(){
   $('npFavorite').disabled=!t;setHeartState($('npFavorite'),!!t&&favorite(t.id),true);
   const signature=JSON.stringify([t?.id,t?.artwork_url,state.queue,state.index]);
   if(signature!==nowPlayingSignature){
-    nowPlayingSignature=signature;$('npCover').replaceChildren(artwork(t));textIfChanged('npQueueCount',state.queue.length);
+    nowPlayingSignature=signature;$('npCover').replaceChildren(artwork(t,'track-art',true));textIfChanged('npQueueCount',state.queue.length);
     const host=$('npQueue');host.replaceChildren();
     state.queue.forEach((track,i)=>{
       const row=element('div','queue-item');row.classList.toggle('current',i===state.index);
@@ -1049,7 +1064,7 @@ function selectNowTab(tab){
 function buildNowLyricsToolbar(result){
   if(!nowLyricsLines.length)return null;
   const src=String(result?.source||'').trim();
-  const modeLabel=nowLyricsSyncType==='word'?'Karaoke từng từ':nowLyricsSyncType==='line'?'Đồng bộ theo dòng':'Lời bài hát';
+  const modeLabel=nowLyricsSyncType==='word'?'Tự đồng bộ từng từ':nowLyricsSyncType==='line'?'Tự đồng bộ theo dòng':'Lời bài hát chưa có mốc thời gian';
   const bar=element('div','np-lyrics-bar');
   const srcChip=element('span','np-lyrics-source',src?`${src} · ${modeLabel}`:modeLabel);
   bar.append(srcChip);
@@ -1070,8 +1085,17 @@ function buildNowLyricsToolbar(result){
   }
   return bar;
 }
+function lyricsPlaybackDuration(){
+  const actual=Number(state.duration);
+  const preview=String(state.quality||'').toUpperCase().includes('PREVIEW');
+  return !state.loading&&!preview&&actual>0?actual:(Number(state.current?.duration_ms)||0)/1000;
+}
+function lyricsRequestKey(){
+  const t=state.current;
+  return t?`${t.id}|${t.title}|${t.artist}|${Math.round(lyricsPlaybackDuration())}`:'';
+}
 async function loadNowLyrics(){
-  const t=state.current,key=t?`${t.id}|${t.title}|${t.artist}`:'';
+  const t=state.current,key=lyricsRequestKey(),duration=lyricsPlaybackDuration();
   if(key===nowLyricsKey)return;
   nowLyricsKey=key;nowLyricsLines=[];nowLyricsIndex=-2;nowLyricsSyncType='none';
   nowLyricsOffset=nowLyricsOffsets.get(key)||0;stopNowLyricsRaf();
@@ -1079,13 +1103,13 @@ async function loadNowLyrics(){
   if(!t)return;
   let request=nowLyricsCache.get(key);
   if(!request){
-    request=invoke('fetch_lyrics_smart',{title:t.title,artist:t.artist,durationSecs:t.duration_ms/1000,forceRefresh:false,videoId:t.video_id||null});
+    request=invoke('fetch_lyrics_smart',{title:t.title,artist:t.artist,durationSecs:duration,forceRefresh:false,videoId:t.video_id||null});
     nowLyricsCache.set(key,request);
     if(nowLyricsCache.size>20)nowLyricsCache.delete(nowLyricsCache.keys().next().value);
   }
   try{
     const result=await request;
-    if(nowLyricsKey!==key||`${state.current?.id}|${state.current?.title}|${state.current?.artist}`!==key)return;
+    if(nowLyricsKey!==key||lyricsRequestKey()!==key)return;
     nowLyricsLines=(result?.lines||[]).filter(line=>Number.isFinite(line.time)&&typeof line.text==='string').slice(0,2000).map(line=>({
       time:Math.max(0,line.time),
       text:line.text.slice(0,1000),

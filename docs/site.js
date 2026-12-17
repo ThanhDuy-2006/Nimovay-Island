@@ -9,7 +9,7 @@
     "nav.download": "Download",
     "nav.cta": "Get Nimovay",
 
-    "hero.kicker": "Nimovay v1.0.1 · Windows 10 / 11 x64 · Open-Source GPL-3.0",
+    "hero.kicker": "Nimovay v1.0.2 · Windows 10 / 11 x64 · Open-Source GPL-3.0",
     "hero.titleA": "Living Desktop.",
     "hero.titleB": "Built for Windows.",
     "hero.lede": "Dynamic Island with 11 smart modes, 49+ Liquid Glass desktop widgets, Vietnamese Lunar & 2-way Google Calendar/Tasks sync, native Music Studio, hardware D3D11 video wallpapers, and real Taskbar Glass in one lightweight Win32/Tauri app.",

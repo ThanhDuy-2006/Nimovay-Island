@@ -6949,6 +6949,69 @@ body.reduce-fx .mini-lyr-line.is-karaoke:not(.dim) {
 .sh-card-send:hover {
   transform: scale(1.16);
 }
+.sh-card-prev {
+  position: absolute;
+  top: 2px;
+  left: 22px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: #fff;
+  font-size: 9px;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition: opacity 0.15s, transform 0.15s;
+  z-index: 10;
+}
+.sh-card:hover .sh-card-prev {
+  opacity: 1;
+}
+.sh-card-prev:hover {
+  transform: scale(1.16);
+  background: rgba(56, 189, 248, 0.85);
+}
+.sh-card,
+.sh-clip-row,
+.sh-clip-img-card {
+  user-select: none;
+}
+.sh-action-btn.is-move {
+  background: rgba(251, 146, 60, 0.28);
+  color: #fed7aa;
+}
+.l-shelf[data-tab="clipboard"] #btnShelfDragMode {
+  display: none;
+}
+.sh-convert-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sh-convert-chips::-webkit-scrollbar {
+  display: none;
+}
+.sh-convert-prog {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.sh-convert-prog-txt {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #bae6fd;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .sh-quick-bar {
   left: 42px;
   top: 100px;

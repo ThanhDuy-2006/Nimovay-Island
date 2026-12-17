@@ -6,7 +6,7 @@
 
 **Dynamic Island, Liquid Glass Desktop Widgets, Smart Lunar/Google Calendar, Music Player & Windows Shell Suite**
 
-[![Version](https://img.shields.io/badge/version-1.0.1-0a84ff?style=for-the-badge)](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/tag/v1.0.1)
+[![Version](https://img.shields.io/badge/version-1.0.2-0a84ff?style=for-the-badge)](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/tag/v1.0.2)
 [![Website](https://img.shields.io/badge/Website-Showcase-10b981?style=for-the-badge)](https://thanhduy-dev2006.github.io/Nimovay-Island/)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4?style=for-the-badge&logo=windows)](https://github.com/ThanhDuy-Dev2006/Nimovay-Island)
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-ffc131?style=for-the-badge&logo=tauri&logoColor=111)](https://v2.tauri.app/)
@@ -28,8 +28,8 @@
 
 | Package | Direct Download | Notes |
 | :--- | :--- | :--- |
-| **Windows x64 Installer** | [**Nimovay_1.0.1_x64-setup.exe**](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/latest/download/Nimovay_1.0.1_x64-setup.exe) | Recommended NSIS installer with Start Menu shortcut & native Taskbar Glass DLL |
-| **Windows x64 Portable** | [**Nimovay.exe**](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/latest/download/Nimovay.exe) | Standalone portable app ([Release notes & SHA-256](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/tag/v1.0.1)) |
+| **Windows x64 Installer** | [**Nimovay_1.0.2_x64-setup.exe**](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/latest/download/Nimovay_1.0.2_x64-setup.exe) | Recommended NSIS installer with Start Menu shortcut & native Taskbar Glass DLL |
+| **Windows x64 Portable** | [**Nimovay.exe**](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/latest/download/Nimovay.exe) | Standalone portable app ([Release notes & SHA-256](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/tag/v1.0.2)) |
 
 > [!NOTE]
 > Unsigned open-source build — if Windows SmartScreen prompts, click **More info → Run anyway**.
@@ -76,7 +76,12 @@
 
 ---
 
-## Core Features (`v1.0.1`)
+## Core Features (`v1.0.2`)
+
+- **New in `v1.0.2` (Tools, Productivity, Hi-Fi UI & Anti-Lag Engine):**
+  - **Quick Look (`Space`), Offline File Converter, 2-Way OLE Drag & Built-in Screenshot:** Press `Space` in File Explorer/Desktop for instant zero-focus GDI/DWM previews (images, UTF-8/UTF-16 text, Explorer thumbnails), convert Image/Audio/Video/PDF offline inside the File Shelf, drag-and-drop 2-way via native `DoDragDrop`, and capture regions/windows/screens into Clipboard & Shelf.
+  - **Keep Awake & Always-Active Lightweight Widgets:** Prevent screen/system sleep via `SetThreadExecutionState` with mode selector, timer (`30/60/120 min`), and automatic low-battery pause (`<= 20%`); Time, Calendar & linked Checklist/Notes (`memo_checklist`, `notes_glass` ↔ Google Tasks) stay active even during fullscreen apps.
+  - **Hi-Fi Settings & Music Studio + Seamless Video Loop & Async Anti-Lag:** Redesigned feature-map Settings, dedicated Wallpaper card (static image or D3D11 video without wiping active widgets), warm-charcoal Hi-Fi Music UI with expanded album art & inline playlist/queue actions, 160ms GPU video loop crossfade, and non-blocking async IPC + adaptive WebView2 memory tuning (`--renderer-process-limit=3`).
 
 - **Dynamic Island (`11` Switchable Views + Smart Sleep):** Music & Synced Lyrics, Today & Schedule, GPS Weather (`13` sky effects), Dual Mini-Widgets, Pomodoro Focus, Hydration Reminder, File Shelf & Clipboard (Text / Color `#RRGGBB` / Images / QR), Todo & Google Tasks, Prayer Times, and Assistant.
   - Sculpted SVG S-curve notch or `999px` floating pill (`55%–150%` scale), `Capsule Idle`, 5-tier context-aware Companion Pets (`click`/`dblclick` reactions & multi-monitor sync), **Smart Sleep** (`0` background timers/polling when a page is disabled), compact width collapse, Camera/Mic indicators, and multi-monitor support (`notch_2..4`).
@@ -108,7 +113,7 @@ Measured across the entire process tree on **Intel Core i5-12450HX · 20 GB RAM 
 - **Smart Notch Page Sleep:** Disabled notch views allocate zero timers, zero background polls, and zero DOM updates until re-enabled.
 - **Shared Hardware Video Pipeline:** Dual-monitor video wallpapers share a single Media Foundation + D3D11 decoder (`-52%` CPU overhead) with immediate pause (`~0.08%` CPU) when any fullscreen/maximized app is active.
 - **Demand-Routed Audio Visualizer:** High-frequency FFT spectrum frames (`island-audio-vis`) are routed only to visible windows that opt in — never broadcast to Dock, Rail, Control Center, or hidden overlays.
-- **Low-Memory WebView2 Tuning:** `--renderer-process-limit=1`, `ICoreWebView2_19` low memory target when idle, auto-unload of hidden overlays after 45s, and bounded on-disk clipboard/music caches.
+- **Low-Memory WebView2 Tuning:** `--renderer-process-limit=3`, `ICoreWebView2_19` low memory target for hidden idle overlays, auto-unload of hidden overlays after 45s, and bounded on-disk clipboard/music caches.
 
 ---
 
@@ -137,5 +142,6 @@ npm run tauri build
 
 - **Music Engine Reference:** **[MotlySCL](https://github.com/motly-suana/MotlySCL)** by **Motlysuana** — https://github.com/motly-suana/MotlySCL (`GPL-3.0`, [THIRD_PARTY_NOTICES_MOTLY.md](THIRD_PARTY_NOTICES_MOTLY.md) & [src/music-licenses.txt](src/music-licenses.txt)).
 - **YouTube Music & Synced Karaoke Reference:** **[ytm-rs](https://github.com/grapedjuice/ytm-rs)** by **grapedjuice** — https://github.com/grapedjuice/ytm-rs (`GPL-3.0-only`, [src/music-licenses.txt](src/music-licenses.txt)).
+- **Quick Look / Tools Reference:** **[PixelPerch](https://github.com/Rover1218/PixelPerch)** by **Rover1218** (`MIT`, [THIRD_PARTY_NOTICES_PIXELPERCH.md](THIRD_PARTY_NOTICES_PIXELPERCH.md)).
 - **Taskbar Glass Notices:** [THIRD_PARTY_NOTICES_TASKBAR.md](THIRD_PARTY_NOTICES_TASKBAR.md) · **License:** [`GPL-3.0-only`](LICENSE).
 - **Maintainer:** [ThanhDuy-Dev2006](https://github.com/ThanhDuy-Dev2006) · [Issues](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/issues)

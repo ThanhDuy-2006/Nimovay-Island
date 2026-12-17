@@ -1,6 +1,6 @@
 //! Multi-source word-synced & rich-synced lyrics engine ported from ytm-rs (GPL-3.0-only).
 //! Supports Apple-style TTML (Unison), Enhanced LRC (LRCLib/Unison), NetEase word-by-word
-//! YRC + romanization, speed-edit retiming (Slowed/Sped Up/Nightcore), instrumental gap
+//! YRC + romanization, recording/duration matching, instrumental gap
 //! detection, and YouTube Music native lyrics fallback.
 
 use std::collections::HashMap;
@@ -104,6 +104,37 @@ pub fn derive_sync_type(lines: &[LyricLine]) -> &'static str {
     } else {
         "none"
     }
+}
+
+// These labels identify a different recording; duration alone cannot verify its vocal timing.
+const RECORDING_VERSIONS: &[&str] = &[
+    "lofi", "remix", "slowed", "sped up", "speed up", "nightcore", "daycore",
+    "reverb", "live", "acoustic", "cover", "edit",
+];
+
+fn recording_versions(title: &str) -> Vec<&'static str> {
+    let normalized = title.to_lowercase().replace("lo-fi", "lofi");
+    let words = normalized.split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+    let padded = format!(" {words} ");
+    RECORDING_VERSIONS.iter().copied()
+        .filter(|version| padded.contains(&format!(" {version} "))).collect()
+}
+
+pub fn has_explicit_recording_version(title: &str) -> bool {
+    !recording_versions(title).is_empty()
+}
+
+fn recording_query_title(clean_title: &str, raw_title: &str) -> String {
+    let mut query = clean_title.to_string();
+    let existing = recording_versions(clean_title);
+    for version in recording_versions(raw_title) {
+        if !existing.contains(&version) {
+            query.push(' ');
+            query.push_str(version);
+        }
+    }
+    query
 }
 
 fn has_sung_lines(lines: &[LyricLine]) -> bool {
@@ -1015,101 +1046,6 @@ fn netease_matches(hits: &Value, title: &str, artist: &str, duration_ms: u32) ->
     same.iter().map(|h| h.id).collect()
 }
 
-// ------------------------------------------------------------------- Speed-edit retiming
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SpeedEdit {
-    Slowed,
-    SpedUp,
-}
-
-impl SpeedEdit {
-    pub fn from_marker(marker: &str) -> Option<Self> {
-        let lower: String = marker
-            .replace('-', " ")
-            .nfkc()
-            .flat_map(char::to_lowercase)
-            .collect::<String>()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        let speed_only = lower
-            .split_once('+')
-            .filter(|(_, rest)| rest.trim() == "reverb")
-            .map_or(lower.as_str(), |(s, _)| s)
-            .trim();
-        match speed_only {
-            "slowed down" | "slowed" | "super slowed" | "daycore" => Some(Self::Slowed),
-            "sped up" | "speed up" | "nightcore" => Some(Self::SpedUp),
-            _ => None,
-        }
-    }
-
-    pub fn ratio(self, duration: f64, original: f64) -> Option<f64> {
-        if original <= 0.0 || duration <= 0.0 {
-            return None;
-        }
-        let ratio = duration / original;
-        let range = match self {
-            Self::Slowed => 1.02..=2.0,
-            Self::SpedUp => 0.5..=0.98,
-        };
-        range.contains(&ratio).then_some(ratio)
-    }
-}
-
-pub fn detect_speed_edit(title: &str) -> Option<(String, SpeedEdit)> {
-    const BRACKETS: &[(char, char)] = &[
-        ('(', ')'),
-        ('[', ']'),
-        ('{', '}'),
-        ('<', '>'),
-        ('（', '）'),
-        ('［', '］'),
-        ('【', '】'),
-    ];
-    for (i, c) in title.char_indices() {
-        if let Some((_, close)) = BRACKETS.iter().find(|(open, _)| *open == c) {
-            if let Some((marker, after)) = title[i + c.len_utf8()..].split_once(*close) {
-                if let Some(edit) = SpeedEdit::from_marker(marker) {
-                    let original = [title[..i].trim(), after.trim()]
-                        .into_iter()
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    if !original.is_empty() {
-                        return Some((original, edit));
-                    }
-                }
-            }
-        }
-    }
-    for (i, dash) in title.match_indices(['-', '–', '—']) {
-        let (lead, tail) = (title[..i].trim(), title[i + dash.len()..].trim());
-        if lead.is_empty() || tail.is_empty() {
-            continue;
-        }
-        if let Some(edit) = SpeedEdit::from_marker(lead) {
-            return Some((tail.to_owned(), edit));
-        }
-        if let Some(edit) = SpeedEdit::from_marker(tail) {
-            return Some((lead.to_owned(), edit));
-        }
-    }
-    None
-}
-
-pub fn scale_timestamps(lines: &mut [LyricLine], ratio: f64) {
-    for line in lines {
-        line.time = (line.time * ratio * 1000.0).round() / 1000.0;
-        line.dur = (line.dur * ratio * 1000.0).round() / 1000.0;
-        for part in &mut line.parts {
-            part.start = (part.start * ratio * 1000.0).round() / 1000.0;
-            part.dur = (part.dur * ratio * 1000.0).round() / 1000.0;
-        }
-    }
-}
-
 // ------------------------------------------------------------------- Parallel Async Fetcher
 
 async fn fetch_unison(
@@ -1205,11 +1141,28 @@ async fn fetch_unison(
     out
 }
 
+fn lrclib_matches(item: &Value, title: &str, artist: &str, duration: f64) -> bool {
+    item["instrumental"] != true
+        && item["trackName"].as_str().is_some_and(|name| netease_norm(name) == netease_norm(title))
+        && (artist.is_empty() || item["artistName"].as_str().is_some_and(|name| netease_norm(name) == netease_norm(artist)))
+        && (duration <= 1.0 || item["duration"].as_f64()
+        .is_some_and(|d| (d - duration).abs() <= 4.5))
+}
+
+fn lrclib_sync_rank(item: &Value, song_ms: i32) -> u8 {
+    item["syncedLyrics"].as_str().map_or(2, |raw| {
+        match derive_sync_type(&parse_enhanced_lrc(raw, song_ms)) {
+            "word" => 0,
+            "line" => 1,
+            _ => 2,
+        }
+    })
+}
+
 async fn fetch_lrclib(
     client: &Client,
     clean_t: &str,
     clean_a: &str,
-    raw_t: &str,
     duration_secs: f64,
 ) -> Vec<Candidate> {
     let mut out = Vec::new();
@@ -1228,7 +1181,8 @@ async fn fetch_lrclib(
             .await
         {
             if resp.status().is_success() {
-                if let Ok(item) = resp.json::<Value>().await {
+                if let Some(item) = resp.json::<Value>().await.ok()
+                    .filter(|item| lrclib_matches(item, clean_t, clean_a, duration_secs)) {
                     if let Some(synced) = item["syncedLyrics"].as_str().filter(|s| !s.trim().is_empty()) {
                         let lines = parse_enhanced_lrc(synced, dur_ms);
                         if has_sung_lines(&lines) {
@@ -1258,7 +1212,7 @@ async fn fetch_lrclib(
         }
     }
 
-    if out.iter().any(|c| c.sync_type != "none") {
+    if out.iter().any(|c| c.sync_type == "word") {
         return out;
     }
 
@@ -1279,24 +1233,12 @@ async fn fetch_lrclib(
                 if let Ok(Value::Array(items)) = resp.json::<Value>().await {
                     let best = items
                         .iter()
-                        .filter(|h| h["instrumental"] != true)
-                        .filter(|h| {
-                            if duration_secs <= 1.0 {
-                                true
-                            } else {
-                                h["duration"]
-                                    .as_f64()
-                                    .is_some_and(|d| (d - duration_secs).abs() <= 4.5)
-                            }
-                        })
+                        .filter(|h| lrclib_matches(h, clean_t, clean_a, duration_secs))
                         .min_by_key(|h| {
-                            let no_sync = h["syncedLyrics"]
-                                .as_str()
-                                .is_none_or(|s| s.trim().is_empty());
-                            let diff = h["duration"]
-                                .as_f64()
+                            let sync_rank = lrclib_sync_rank(h, dur_ms);
+                            let diff = h["duration"].as_f64()
                                 .map_or(9999, |d| ((d - duration_secs).abs() * 100.0) as i64);
-                            (no_sync, diff)
+                            (sync_rank, diff)
                         });
                     if let Some(h) = best {
                         if let Some(synced) = h["syncedLyrics"].as_str().filter(|s| !s.trim().is_empty()) {
@@ -1310,50 +1252,6 @@ async fn fetch_lrclib(
                                     credit: None,
                                     lines,
                                 });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Speed-edit retiming fallback (Slowed / Sped Up / Nightcore)
-    if !out.iter().any(|c| c.sync_type != "none") && duration_secs > 15.0 {
-        if let Some((orig_title, edit)) = detect_speed_edit(raw_t).or_else(|| detect_speed_edit(clean_t)) {
-            if let Ok(resp) = client
-                .get(LRCLIB_SEARCH)
-                .query(&[("track_name", orig_title.as_str()), ("artist_name", clean_a)])
-                .timeout(Duration::from_secs(5))
-                .send()
-                .await
-            {
-                if resp.status().is_success() {
-                    if let Ok(Value::Array(items)) = resp.json::<Value>().await {
-                        for h in &items {
-                            if h["instrumental"] == true {
-                                continue;
-                            }
-                            let Some(orig_dur) = h["duration"].as_f64().filter(|d| *d > 10.0) else {
-                                continue;
-                            };
-                            let Some(ratio) = edit.ratio(duration_secs, orig_dur) else {
-                                continue;
-                            };
-                            if let Some(synced) = h["syncedLyrics"].as_str().filter(|s| !s.trim().is_empty()) {
-                                let mut lines = parse_enhanced_lrc(synced, (orig_dur * 1000.0).round() as i32);
-                                if has_sung_lines(&lines) {
-                                    scale_timestamps(&mut lines, ratio);
-                                    let st = derive_sync_type(&lines);
-                                    out.push(Candidate {
-                                        priority: 45,
-                                        source: "LRCLib (Tua nhịp)".to_string(),
-                                        sync_type: st,
-                                        credit: None,
-                                        lines,
-                                    });
-                                    break;
-                                }
                             }
                         }
                     }
@@ -1521,12 +1419,19 @@ pub async fn fetch_rich_lyrics(
     video_id: Option<&str>,
 ) -> Option<LyricsResponse> {
     let client = lyrics_http_client()?;
-    let song_q = if clean_t.is_empty() { raw_t } else { clean_t };
+    let query = recording_query_title(if clean_t.is_empty() { raw_t } else { clean_t }, raw_t);
+    let song_q = query.as_str();
     let artist_q = if clean_a.is_empty() { raw_a } else { clean_a };
 
     let (unison, lrclib, netease, ytm_plain) = tokio::join!(
-        fetch_unison(client, video_id, song_q, artist_q, duration_secs),
-        fetch_lrclib(client, song_q, artist_q, raw_t, duration_secs),
+        async {
+            if video_id.is_none() && has_explicit_recording_version(raw_t) {
+                Vec::new()
+            } else {
+                fetch_unison(client, video_id, song_q, artist_q, duration_secs).await
+            }
+        },
+        fetch_lrclib(client, song_q, artist_q, duration_secs),
         fetch_netease_rich(client, song_q, artist_q, duration_secs),
         fetch_ytm_native_plain(video_id)
     );
@@ -1554,6 +1459,34 @@ pub async fn fetch_rich_lyrics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edited_recording_queries_retain_speed_and_version_markers() {
+        assert!(has_explicit_recording_version("Song |Lofi -|- Singer"));
+        assert!(has_explicit_recording_version("Song (Slowed + Reverb)"));
+        assert!(!has_explicit_recording_version("Olive - Song"));
+        assert_eq!(recording_query_title("Song", "Song (Slowed + Reverb)"), "Song slowed reverb");
+        assert_eq!(recording_query_title("Song Lofi", "Song Lofi"), "Song Lofi");
+    }
+
+    #[test]
+    fn lrclib_same_recording_prefers_provider_word_timestamps() {
+        let line = serde_json::json!({"syncedLyrics":"[00:08.00]Hello world\n[00:10.00]Next"});
+        let word = serde_json::json!({"syncedLyrics":"[00:08.00]<00:08.00>Hello <00:08.50>world\n[00:10.00]Next"});
+        assert!(lrclib_sync_rank(&word, 20000) < lrclib_sync_rank(&line, 20000));
+        assert!(parse_enhanced_lrc(line["syncedLyrics"].as_str().unwrap(), 20000)
+            .iter().all(|l| l.parts.is_empty()));
+    }
+
+    #[test]
+    fn lrclib_rejects_other_recordings_with_similar_duration() {
+        let item = serde_json::json!({"trackName":"Song", "artistName":"Singer", "duration":198});
+        assert!(lrclib_matches(&item, "Song", "Singer", 198.0));
+        assert!(!lrclib_matches(&item, "Song Lofi", "Singer", 198.0));
+        assert!(!lrclib_matches(&item, "Song", "Different singer", 198.0));
+        assert!(!lrclib_matches(&item, "Different song", "Singer", 198.0));
+        assert!(!lrclib_matches(&item, "Song", "Singer", 230.0));
+    }
 
     #[test]
     fn parse_ttml_extracts_word_parts_bg_vocals_duet_agents_and_romanization() {
@@ -1623,29 +1556,6 @@ mod tests {
         assert_eq!(sung1.parts.len(), 3);
         assert!((sung1.parts[1].start - 8.5).abs() < 1e-6);
         assert!(lines[2].instrumental, "8s interlude must be marked instrumental");
-    }
-
-    #[test]
-    fn speed_edit_retimes_lines_and_word_parts_proportionally() {
-        let (orig, edit) = detect_speed_edit("Song Name (Slowed + Reverb)").unwrap();
-        assert_eq!(orig, "Song Name");
-        assert_eq!(edit, SpeedEdit::Slowed);
-        let ratio = edit.ratio(120.0, 100.0).unwrap();
-        let mut lines = vec![LyricLine {
-            time: 10.0,
-            dur: 2.0,
-            text: "Hi".into(),
-            parts: vec![LyricPart {
-                start: 10.0,
-                dur: 1.0,
-                text: "Hi".into(),
-                bg: false,
-            }],
-            ..Default::default()
-        }];
-        scale_timestamps(&mut lines, ratio);
-        assert!((lines[0].time - 12.0).abs() < 1e-6);
-        assert!((lines[0].parts[0].dur - 1.2).abs() < 1e-6);
     }
 
     #[test]

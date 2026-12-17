@@ -6,7 +6,7 @@
 
 **Đảo nổi, Widget Kính lỏng, Lịch Âm/Google Calendar, Trình phát nhạc bản địa & Shell Windows 10 / 11**
 
-[![Phiên bản](https://img.shields.io/badge/phi%C3%AAn%20b%E1%BA%A3n-1.0.1-0a84ff?style=for-the-badge)](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/tag/v1.0.1)
+[![Phiên bản](https://img.shields.io/badge/phi%C3%AAn%20b%E1%BA%A3n-1.0.2-0a84ff?style=for-the-badge)](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/tag/v1.0.2)
 [![Trang giới thiệu](https://img.shields.io/badge/Trang%20gi%E1%BB%9Bi%20thi%E1%BB%87u-Xem%20t%C3%ADnh%20n%C4%83ng-10b981?style=for-the-badge)](https://thanhduy-dev2006.github.io/Nimovay-Island/)
 [![Nền tảng](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4?style=for-the-badge&logo=windows)](https://github.com/ThanhDuy-Dev2006/Nimovay-Island)
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-ffc131?style=for-the-badge&logo=tauri&logoColor=111)](https://v2.tauri.app/)
@@ -28,8 +28,8 @@
 
 | Gói phát hành | Liên kết tải trực tiếp | Ghi chú |
 | :--- | :--- | :--- |
-| **Bộ cài đặt Windows x64** | [**Nimovay_1.0.1_x64-setup.exe**](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/latest/download/Nimovay_1.0.1_x64-setup.exe) | Khuyên dùng — cài đặt NSIS đầy đủ Start Menu & DLL Kính Taskbar |
-| **Bản chạy ngay Portable** | [**Nimovay.exe**](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/latest/download/Nimovay.exe) | Mở dùng ngay không cần cài ([Chi tiết & mã SHA-256](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/tag/v1.0.1)) |
+| **Bộ cài đặt Windows x64** | [**Nimovay_1.0.2_x64-setup.exe**](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/latest/download/Nimovay_1.0.2_x64-setup.exe) | Khuyên dùng — cài đặt NSIS đầy đủ Start Menu & DLL Kính Taskbar |
+| **Bản chạy ngay Portable** | [**Nimovay.exe**](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/latest/download/Nimovay.exe) | Mở dùng ngay không cần cài ([Chi tiết & mã SHA-256](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/releases/tag/v1.0.2)) |
 
 > [!NOTE]
 > Bản mã nguồn mở chưa ký số — nếu Windows SmartScreen hiện cảnh báo, chọn **More info → Run anyway**.
@@ -76,7 +76,12 @@
 
 ---
 
-## Tính năng chính (`v1.0.1`)
+## Tính năng chính (`v1.0.2`)
+
+- **Mới trong `v1.0.2` (Công cụ nhanh, Hi-Fi UI & Chống giật lag toàn diện):**
+  - **Xem nhanh `Space` (Quick Look), Chuyển đổi tệp offline, Kéo thả OLE 2 chiều & Chụp màn hình tích hợp:** Nhấn `Space` trong File Explorer/Desktop để xem nhanh ảnh/văn bản/thumbnail không cướp focus, chuyển định dạng Ảnh/Âm thanh/Video/PDF offline ngay trên Khay tệp, kéo thả OLE `DoDragDrop` 2 chiều và chụp vùng/cửa sổ/toàn màn hình vào Clipboard + Khay tệp.
+  - **Giữ màn hình sáng (Keep Awake) & Widget nhẹ luôn hoạt động khi Fullscreen:** Giữ màn hình/hệ thống tỉnh táo qua `SetThreadExecutionState` kèm hẹn giờ tắt (`30/60/120` phút) và tự tạm dừng khi pin yếu (`<= 20%`); các widget Thời gian, Lịch & Checklist/Ghi chú liên kết Google Tasks (`memo_checklist`, `notes_glass`) tiếp tục hoạt động ngay cả khi mở app toàn màn hình.
+  - **Giao diện Settings & Music Hi-Fi, Làm mềm vòng lặp Video GPU & Kiến trúc Async chống lag:** Thẻ đổi Hình nền riêng không làm mất widget hiện tại, Music Hi-Fi than ấm/kem/cam đồng kèm bìa lớn & thao tác playlist trực tiếp, pha trộn GPU 160ms làm mềm khớp lặp video nền, cùng hàng đợi Semaphore thumbnail & tối ưu WebView2 (`--renderer-process-limit=3`).
 
 - **Đảo nổi (`11` Chế độ + Ngủ thông minh):** Nhạc & Lời đồng bộ, Hôm nay & Lịch biểu, Thời tiết GPS (`13` hiệu ứng trời), Tiện ích Đôi, Pomodoro, Nhắc uống nước, Khay tệp & Clipboard (Chữ / Mã màu `#RRGGBB` / Ảnh / QR), Việc cần làm & Google Tasks, Giờ cầu nguyện và Trợ lý AI.
   - Vỏ SVG tai thỏ uốn cong chữ S hoặc viên thuốc `999px` (`55%–150%`), chế độ gọn `Capsule Idle`, hệ thống biểu cảm linh vật 5 tầng (chạm/nháy đúp & đồng bộ đa màn), tự ngủ hoàn toàn trang đang tắt (`0` timer/polling nền), thu gọn chiều rộng khi tắt sóng nhạc, chấm báo Camera/Mic và hỗ trợ đa màn hình (`notch_2..4`).
@@ -108,7 +113,7 @@
 - **Ngủ thông minh từng trang tai thỏ:** Trang nào tắt sẽ không tạo timer, không polling nền, không nạp file dữ liệu và không render DOM (`0%` tài nguyên nền).
 - **Giải mã Video phần cứng dùng chung:** Khi chạy hình nền động đa màn hình, chỉ dùng 1 pipeline Media Foundation + D3D11 (`-52%` CPU so với giải mã rời) và tự ngắt xuống `~0.08%` CPU ngay khi mở app toàn màn hình/phóng đại.
 - **Định tuyến phổ âm thanh theo nhu cầu:** Gói phổ nhạc tần số cao (`island-audio-vis`) chỉ gửi tới các cửa sổ đang bật hiển thị, bỏ qua Dock, Rail, Control Center và các lớp phủ đang ẩn.
-- **Tối ưu RAM WebView2 sâu:** Giới hạn renderer dùng chung (`--renderer-process-limit=1`), mức nhớ thấp `ICoreWebView2_19` khi nghỉ, tự dọn overlay ẩn sau 45s và cache đĩa có giới hạn.
+- **Tối ưu RAM WebView2 sâu:** Cấu hình renderer hợp lý (`--renderer-process-limit=3`), mức nhớ thấp `ICoreWebView2_19` cho cửa sổ ẩn khi nghỉ, tự dọn overlay ẩn sau 45s và cache đĩa có giới hạn.
 
 ---
 
@@ -137,5 +142,6 @@ npm run tauri build
 
 - Tham khảo ứng dụng nhạc **[MotlySCL](https://github.com/motly-suana/MotlySCL)** của tác giả **Motlysuana** — https://github.com/motly-suana/MotlySCL (`GPL-3.0`, [THIRD_PARTY_NOTICES_MOTLY.md](THIRD_PARTY_NOTICES_MOTLY.md) & [src/music-licenses.txt](src/music-licenses.txt)).
 - Tham khảo YouTube Music & Karaoke đồng bộ từng từ **[ytm-rs](https://github.com/grapedjuice/ytm-rs)** của tác giả **grapedjuice** — https://github.com/grapedjuice/ytm-rs (`GPL-3.0-only`, [src/music-licenses.txt](src/music-licenses.txt)).
+- Tham khảo công cụ Quick Look / Chuyển đổi tệp **[PixelPerch](https://github.com/Rover1218/PixelPerch)** của tác giả **Rover1218** (`MIT`, [THIRD_PARTY_NOTICES_PIXELPERCH.md](THIRD_PARTY_NOTICES_PIXELPERCH.md)).
 - Ghi công Kính Taskbar: [THIRD_PARTY_NOTICES_TASKBAR.md](THIRD_PARTY_NOTICES_TASKBAR.md) · **Giấy phép:** [`GPL-3.0-only`](LICENSE).
 - Tác giả & bảo trì: [ThanhDuy-Dev2006](https://github.com/ThanhDuy-Dev2006) · [Báo lỗi / Đề xuất](https://github.com/ThanhDuy-Dev2006/Nimovay-Island/issues)

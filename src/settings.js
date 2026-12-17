@@ -1,5 +1,5 @@
 // ============================================================
-// CỬA SỔ CÀI ĐẶT NIMOVAY v1.0.1 (GỌN RÀNG · TRỰC QUAN)
+// CỬA SỔ CÀI ĐẶT NIMOVAY v1.0.2 (GỌN RÀNG · TRỰC QUAN)
 // ============================================================
 const T = window.__TAURI__ || {};
 const invoke = T.core?.invoke || (async () => null);
@@ -11,6 +11,9 @@ const DEFAULTS = {
   // Hệ thống & Hiệu năng
   autostart: false,
   hideFullscreen: true,
+  keepAwakeMode: "display",
+  keepAwakeDuration: 0,
+  keepAwakePauseLowBattery: true,
   perfMode: "balanced",
   reduceEffects: false,
   autoTrimMemory: true,
@@ -113,6 +116,9 @@ const DEFAULTS = {
   widgetCity2: "TP.HCM",
   widgetEvent: "new_year",
   shelfClear: false,
+  shelfDragMode: "copy",
+  quickLookEnabled: true,
+  internalScreenshot: true,
   clipboard: true,
   clipboardMax: 50,
   clipboardKeep: true,
@@ -243,7 +249,7 @@ const IC = {
 
 // 8 nhóm điều hướng rõ ràng + Giới thiệu
 const PAGES = [
-  { id: "start", label: "Bắt đầu", sub: "Chọn mục tiêu sử dụng và làm quen từng tính năng theo bước ngắn gọn", icon: "start", color: "#f98a69" },
+  { id: "start", label: "Tổng quan", sub: "Mọi chức năng ở một nơi. Chọn điều bạn muốn thay đổi để đi thẳng đến cài đặt.", icon: "start", color: "#f98a69" },
   { id: "island_pet", label: "Tai thỏ & Thú cưng", sub: "Linh vật, kiểu dáng tai thỏ, Tai thỏ khi nghỉ & ghim trang thường dùng", icon: "pet", color: "#ec4899" },
   { id: "music", label: "Âm nhạc", sub: "Trình phát Nimovay, tai thỏ điều khiển, sóng nhạc & lời bài hát", icon: "music", color: "#32ade6" },
   { id: "productivity", label: "Công việc & Nhắc nhở", sub: "Lịch Âm/Dương, Google Calendar, Việc cần làm, Pomodoro & uống nước", icon: "todo", color: "#30d158" },
@@ -254,7 +260,7 @@ const PAGES = [
 ];
 
 const BOTTOM_PAGES = [
-  { id: "about", label: "Giới thiệu", sub: "Thông tin phiên bản Nimovay 1.0.1, cập nhật & khôi phục an toàn", icon: "about", color: "#636366" }
+  { id: "about", label: "Giới thiệu", sub: "Thông tin phiên bản Nimovay 1.0.2, cập nhật & khôi phục an toàn", icon: "about", color: "#636366" }
 ];
 
 const PAGE_ALIAS = {
@@ -906,7 +912,10 @@ function accentSwatchesRow() {
 // Thành phần giao diện chuẩn
 // ------------------------------------------------------------
 function sectionLabel(text) {
-  return el("div", "sec-lbl", text);
+  const heading = el("div", "sec-lbl", text);
+  heading.setAttribute("role", "heading");
+  heading.setAttribute("aria-level", "2");
+  return heading;
 }
 
 function card(...rows) {
@@ -937,8 +946,8 @@ function setRowDisabled(row, disabled) {
 }
 
 function advancedGroup(summaryLabel, ...items) {
-  const det = el("details", "cfg-details");
-  const sum = el("summary", "cfg-details-sum");
+  const det = el("section", "cfg-details");
+  const sum = el("h3", "cfg-details-sum");
   sum.appendChild(document.createTextNode(summaryLabel || "Tùy chọn nâng cao"));
   const body = el("div", "cfg-details-body");
   items.filter(Boolean).forEach((item) => body.appendChild(item));
@@ -974,6 +983,9 @@ function toggleRow(key, title, desc, opts = {}) {
   row.appendChild(rowText(title, desc));
   const sw = el("button", "sw" + (S[key] ? " on" : ""));
   sw.type = "button";
+  sw.setAttribute("role", "switch");
+  sw.setAttribute("aria-label", title);
+  sw.setAttribute("aria-checked", String(!!S[key]));
   sw.title = S[key] ? "Đang bật — bấm để tắt" : "Đang tắt — bấm để bật";
   if (opts.disabled) sw.disabled = true;
   attachSwitchPress(sw);
@@ -1002,6 +1014,7 @@ function toggleRow(key, title, desc, opts = {}) {
       sw.title = prev ? "Đang bật — bấm để tắt" : "Đang tắt — bấm để bật";
       toast(opts.errorMsg || `Không thể cập nhật: ${String(err)}`, "err");
     } finally {
+      sw.setAttribute("aria-checked", String(!!S[key]));
       if (!opts.disabled && sw.isConnected) sw.disabled = false;
     }
   });
@@ -1894,10 +1907,39 @@ const RENDER = {
       startGoalActive = null;
     }
 
+    const directory = el("section", "settings-directory");
+    const directoryHead = el("div", "directory-heading");
+    directoryHead.append(el("span", "directory-kicker", "KHÔNG GIAN CỦA BẠN"), el("h2", "", "Bạn muốn tùy chỉnh gì?"), el("p", "row-d", "Chọn một chức năng để mở đúng nơi thiết lập. Mỗi thay đổi được lưu tự động."));
+    directory.appendChild(directoryHead);
+    const directoryGrid = el("div", "directory-grid");
+    PAGES.filter((pg) => pg.id !== "start").forEach((pg) => {
+      const group = el("section", "directory-group");
+      const head = el("div", "directory-group-head");
+      head.innerHTML = `<span class="nav-ic" aria-hidden="true"><svg viewBox="0 0 16 16">${IC[pg.icon]}</svg></span>`;
+      head.appendChild(el("h3", "", pg.label));
+      group.appendChild(head);
+      SETTINGS_SEARCH_CATALOG.filter((entry) => entry.page === pg.id).forEach((entry) => {
+        const link = el("button", "feature-link");
+        link.type = "button";
+        const text = el("span", "feature-link-text");
+        text.append(el("strong", "", entry.title), el("small", "", entry.desc));
+        link.appendChild(text);
+        if (typeof S[entry.key] === "boolean") {
+          link.appendChild(el("span", "feature-state" + (S[entry.key] ? " is-on" : ""), S[entry.key] ? "Đang bật" : "Đang tắt"));
+        }
+        link.appendChild(el("span", "feature-arrow", "→"));
+        link.addEventListener("click", () => navigateToPage(entry.page, { tab: entry.tab, highlight: entry.key }));
+        group.appendChild(link);
+      });
+      directoryGrid.appendChild(group);
+    });
+    directory.appendChild(directoryGrid);
+    p.appendChild(directory);
+
     const hero = el("div", "start-hero card");
     hero.appendChild(rowText(
-      "Chào mừng đến với Nimovay",
-      "Chọn một mục tiêu bên dưới để xem hướng dẫn thiết lập nhanh, hoặc bấm Bỏ qua để tự khám phá mọi cài đặt."
+      "Lần đầu dùng Nimovay?",
+      "Bốn hướng dẫn ngắn giúp bạn làm quen với nhạc, nhắc việc, màn hình nền và thanh công cụ."
     ));
     const grid = el("div", "start-goals-grid");
     goals.forEach((g) => {
@@ -1944,9 +1986,9 @@ const RENDER = {
     ));
 
     const musicPrivacyNote = el(
-      "details",
+      "section",
       "settings-provider",
-      `<summary>${uxSvg("shield", 14)}<span>Chi tiết kết nối tài khoản nhạc &amp; quyền riêng tư</span></summary><p>Bạn vẫn nghe SoundCloud &amp; YouTube Music, tìm bài, tạo playlist và lưu yêu thích trên máy mà không cần đăng nhập. Khi muốn đồng bộ tài khoản cá nhân, SoundCloud sử dụng luồng OAuth từ dự án nguồn mở <b>MotlySCL</b>, còn YouTube Music đăng nhập trực tiếp trên máy và lưu phiên mã hóa DPAPI.</p>`
+      `<h3>${uxSvg("shield", 14)}<span>Kết nối tài khoản nhạc &amp; quyền riêng tư</span></h3><p>Bạn vẫn nghe SoundCloud &amp; YouTube Music, tìm bài, tạo playlist và lưu yêu thích trên máy mà không cần đăng nhập. Khi muốn đồng bộ tài khoản cá nhân, SoundCloud sử dụng luồng OAuth từ dự án nguồn mở <b>MotlySCL</b>, còn YouTube Music đăng nhập trực tiếp trên máy và lưu phiên mã hóa DPAPI.</p>`
     );
 
     const basicRows = [
@@ -3281,6 +3323,24 @@ const RENDER = {
     let settingsThemeState = null;
     let cachedDesktopWidgets = [];
     let lastCollectionUndo = null;
+    const quickWpPathByMode = { static: {}, video: {} };
+
+    function getDesktopFullPacks() {
+      return settingsPacks.length ? settingsPacks : [
+        { id: "rung_xanh", title: "Rừng Xanh" },
+        { id: "goku", title: "Chiến Binh Saiya" },
+        { id: "robot", title: "Robot Tương Lai" },
+        { id: "pastel_bloom", title: "Pastel Bloom" }
+      ];
+    }
+
+    function activeWallpaperPackId() {
+      const fullIds = new Set(getDesktopFullPacks().map((pk) => pk.id));
+      if (fullIds.has(settingsPackId)) return settingsPackId;
+      const fromState = settingsThemeState?.active_pack_id;
+      if (fromState && fullIds.has(fromState)) return fromState;
+      return "rung_xanh";
+    }
 
     const themeChoices = el("div", "desktop-theme-grid");
     const packSel = el("select", "sel desktop-select");
@@ -3302,6 +3362,25 @@ const RENDER = {
     fitSel.innerHTML = '<option value="fill">Phủ kín (Fill)</option><option value="fit">Vừa khung (Fit)</option>';
 
     const monPickerBar = el("div", "desktop-monitor-picker");
+    const quickWpMonsBar = el("div", "wp-quick-monitors");
+    const quickWpBadge = el("span", "wp-quick-badge", "Ảnh nền Windows");
+    quickWpBadge.id = "quickWpBadge";
+    const quickWpFileInfo = el("div", "row-d wp-quick-file", "");
+    quickWpFileInfo.id = "quickWpFileInfo";
+    const btnQuickWpPick = el("button", "btn", `${uxSvg("desktop", 13)}<span class="wp-pick-lbl">Chọn ảnh nền…</span>`);
+    btnQuickWpPick.type = "button";
+    btnQuickWpPick.id = "btnQuickWpPick";
+    const btnQuickWpApply = el("button", "btn primary", "<span>Áp dụng hình nền</span>");
+    btnQuickWpApply.type = "button";
+    btnQuickWpApply.id = "btnQuickWpApply";
+    const btnQuickWpStopVideo = el("button", "btn", "<span>Dừng video nền</span>");
+    btnQuickWpStopVideo.type = "button";
+    btnQuickWpStopVideo.id = "btnQuickWpStopVideo";
+    btnQuickWpStopVideo.hidden = true;
+    const btnQuickWpUndo = el("button", "btn", '<svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span>Hoàn tác hình nền</span>');
+    btnQuickWpUndo.type = "button";
+    btnQuickWpUndo.id = "btnQuickWpUndo";
+    btnQuickWpUndo.hidden = true;
 
     const mediaInfoLbl = el("div", "row-d", "");
     mediaInfoLbl.style.marginTop = "4px";
@@ -3358,7 +3437,123 @@ const RENDER = {
       return { path: curPack.saved_static_path || null, exists: Boolean(curPack.saved_static_exists) };
     }
 
+    function resolveQuickWpPath(kind, focusId) {
+      const mem = quickWpPathByMode[kind]?.[focusId] || quickWpPathByMode[kind]?.__all;
+      if (mem) return mem;
+      const wpPackId = activeWallpaperPackId();
+      const wpPack = getDesktopFullPacks().find((pk) => pk.id === wpPackId);
+      if (wpPack) {
+        const media = resolveSettingsPackMedia(wpPack, kind === "video", focusId);
+        if (media.path && media.exists) return media.path;
+      }
+      const monState = (settingsThemeState?.monitors && settingsThemeState.monitors[focusId]) || settingsThemeState;
+      if (monState?.mode === kind && monState?.custom_bg_path && !monState?.video_missing) {
+        return monState.custom_bg_path;
+      }
+      return null;
+    }
+
+    function renderQuickWpMonitors() {
+      if (!quickWpMonsBar.isConnected) return;
+      const mons = ensureSettingsTargetMonIds();
+      quickWpMonsBar.innerHTML = "";
+      const allIds = mons.map((m, i) => settingsMonId(m, i));
+      const allOn = allIds.length > 0 && allIds.every((id) => settingsTargetMonIds.includes(id));
+
+      if (mons.length > 1) {
+        const allBtn = el("button", allOn ? "btn primary" : "btn", `<span>Tất cả màn (${mons.length})</span>`);
+        allBtn.type = "button";
+        allBtn.setAttribute("aria-pressed", String(allOn));
+        allBtn.addEventListener("click", () => {
+          settingsTargetMonIds = allOn ? [allIds[0]] : [...allIds];
+          renderSettingsMonPicker();
+          renderSettingsThemeUi();
+        });
+        quickWpMonsBar.appendChild(allBtn);
+      }
+
+      mons.forEach((m, i) => {
+        const mid = settingsMonId(m, i);
+        const isOn = settingsTargetMonIds.includes(mid);
+        const idx = Number.isInteger(m.index) ? m.index : i;
+        const tags = [];
+        if (m.primary) tags.push("Chính");
+        if (m.portrait || m.height > m.width) tags.push("Dọc");
+        const dims = (m.width && m.height) ? ` ${m.width}x${m.height}` : "";
+        const btn = el("button", isOn ? "btn primary" : "btn", `<span>Màn ${idx + 1}${tags.length ? " · " + tags.join("·") : ""}${dims}</span>`);
+        btn.type = "button";
+        btn.setAttribute("aria-pressed", String(isOn));
+        btn.addEventListener("click", () => {
+          if (mons.length === 1) return;
+          if (isOn && settingsTargetMonIds.length > 1) {
+            settingsTargetMonIds = settingsTargetMonIds.filter((id) => id !== mid);
+          } else if (!isOn) {
+            settingsTargetMonIds = [...settingsTargetMonIds, mid];
+          }
+          renderSettingsMonPicker();
+          renderSettingsThemeUi();
+        });
+        quickWpMonsBar.appendChild(btn);
+      });
+    }
+
+    function renderQuickWpCard() {
+      if (!quickWpFileInfo.isConnected) return;
+      renderQuickWpMonitors();
+      const focusId = settingsTargetMonIds[0];
+      const isVid = settingsThemeMode === "video";
+      const kind = isVid ? "video" : "static";
+      const chosenPath = resolveQuickWpPath(kind, focusId);
+      const monState = (settingsThemeState?.monitors && settingsThemeState.monitors[focusId]) || settingsThemeState;
+      const wp = monState?.wallpaper_status || settingsThemeState?.wallpaper_status;
+      const anyTargetVideoActive = Boolean(
+        monState?.mode === "video" && (wp?.active || wp?.playing)
+      );
+
+      document.querySelectorAll("#quickWpMode button").forEach((b) => {
+        const on = b.dataset.v === kind;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+      document.querySelectorAll("#quickWpFit button").forEach((b) => {
+        const on = b.dataset.v === settingsThemeFit;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+
+      if (monState?.mode === "video" && wp?.active && wp?.playing) {
+        quickWpBadge.textContent = "Đang phát video";
+        quickWpBadge.classList.add("is-video");
+      } else if (monState?.mode === "video" && wp?.active) {
+        quickWpBadge.textContent = "Video tạm dừng";
+        quickWpBadge.classList.add("is-video");
+      } else {
+        quickWpBadge.textContent = "Ảnh nền Windows";
+        quickWpBadge.classList.remove("is-video");
+      }
+
+      const pickLbl = btnQuickWpPick.querySelector(".wp-pick-lbl") || btnQuickWpPick;
+      if (isVid) {
+        pickLbl.textContent = chosenPath ? "Đổi video nền…" : "Chọn video nền…";
+        quickWpFileInfo.textContent = chosenPath
+          ? `Video đã chọn: ${shortBase(chosenPath)}`
+          : "Chưa chọn tệp video. Bấm \"Chọn video nền…\" để chọn tệp MP4, WebM hoặc MOV trên máy.";
+        quickWpFileInfo.title = chosenPath || "";
+      } else {
+        pickLbl.textContent = chosenPath ? "Đổi ảnh nền…" : "Chọn ảnh nền…";
+        quickWpFileInfo.textContent = chosenPath
+          ? `Ảnh đã chọn: ${shortBase(chosenPath)}`
+          : "Chưa chọn ảnh riêng — có thể bấm \"Chọn ảnh nền…\" để chọn ảnh JPG, PNG, WebP trên máy.";
+        quickWpFileInfo.title = chosenPath || "";
+      }
+
+      btnQuickWpStopVideo.hidden = !anyTargetVideoActive;
+      btnQuickWpUndo.hidden = !Boolean(settingsThemeState?.can_undo);
+      btnQuickWpUndo.disabled = !Boolean(settingsThemeState?.can_undo);
+    }
+
     function renderSettingsMonPicker() {
+      renderQuickWpMonitors();
       if (!monPickerBar.isConnected) return;
       const mons = ensureSettingsTargetMonIds();
       monPickerBar.innerHTML = "";
@@ -3404,11 +3599,14 @@ const RENDER = {
 
     function renderSettingsThemeUi() {
       if (!packSel.isConnected) return;
-      const desktopPacks = settingsPacks.length ? settingsPacks : [
-        {id:"rung_xanh",title:"Rừng Xanh"}, {id:"goku",title:"Chiến Binh Saiya"},
-        {id:"robot",title:"Robot Tương Lai"}, {id:"pastel_bloom",title:"Pastel Bloom"}
-      ];
-      const packs = [...desktopPacks, ...REFERENCE_WIDGET_PRESETS.map(pk => ({...pk, id:`collection:${pk.id}`, collectionId:pk.id, widget_count:pk.items.length}))];
+      const desktopPacks = getDesktopFullPacks();
+      const collectionPacks = REFERENCE_WIDGET_PRESETS.map((pk) => ({
+        ...pk,
+        id: `collection:${pk.id}`,
+        collectionId: pk.id,
+        widget_count: pk.items.length
+      }));
+      const packs = [...desktopPacks, ...collectionPacks];
       const collection = packs.find(pk => pk.id === settingsPackId)?.collectionId;
       backgroundStep.hidden = performance.hidden = btnUndoTheme.hidden = Boolean(collection);
       btnApplyTheme.querySelector("span").textContent = collection ? "Thay widget trên màn đã chọn" : "Áp dụng cho màn đã chọn";
@@ -3417,7 +3615,7 @@ const RENDER = {
         const option = document.createElement("option"); option.value = pk.id; option.textContent = pk.title; return option;
       }));
       packSel.value = settingsPackId;
-      packs.forEach(pk => {
+      const appendPackOption = (pk) => {
         const button = el("button", "desktop-theme-option"); button.type = "button";
         button.setAttribute("aria-pressed", String(pk.id === settingsPackId));
         const image = document.createElement("img"); image.alt = ""; image.loading = "lazy";
@@ -3427,8 +3625,15 @@ const RENDER = {
         button.append(image, title, note);
         button.addEventListener("click", () => { settingsPackId = pk.id; renderSettingsThemeUi(); });
         themeChoices.append(button);
-      });
+      };
+      const hdrFull = el("div", "desktop-theme-group-hdr", "Chủ đề trọn bộ (Hình nền + Widget)");
+      themeChoices.append(hdrFull);
+      desktopPacks.forEach(appendPackOption);
+      const hdrCol = el("div", "desktop-theme-group-hdr", "Bộ chỉ-Widget (Giữ nguyên hình nền)");
+      themeChoices.append(hdrCol);
+      collectionPacks.forEach(appendPackOption);
       ensureSettingsTargetMonIds();
+      renderQuickWpCard();
       const targetNames = (() => {
         const mons = settingsMonitors.length > 0
           ? settingsMonitors
@@ -3452,8 +3657,8 @@ const RENDER = {
         }).length;
         const newCount = packs.find((pk) => pk.id === settingsPackId)?.widget_count || 0;
         themeStatusNote.textContent = curCount > 0
-          ? `Phạm vi thay đổi: Thay ${curCount} widget hiện tại bằng ${newCount} widget mới trên ${targetNames}. Giữ nguyên hình nền.`
-          : `Phạm vi thay đổi: Thêm ${newCount} widget mới trên ${targetNames}. Giữ nguyên hình nền.`;
+          ? `Phạm vi thay đổi: Thay ${curCount} widget hiện tại bằng ${newCount} widget mới trên ${targetNames}. Giữ nguyên hình nền (muốn đổi ảnh/video nền, dùng khung Hình nền phía trên).`
+          : `Phạm vi thay đổi: Thêm ${newCount} widget mới trên ${targetNames}. Giữ nguyên hình nền (muốn đổi ảnh/video nền, dùng khung Hình nền phía trên).`;
         themeStatusNote.style.color = "";
         btnUndoTheme.hidden = !lastCollectionUndo;
         btnUndoTheme.disabled = !lastCollectionUndo;
@@ -3600,10 +3805,13 @@ const RENDER = {
       try {
         const picked = await invoke("pick_theme_bg_file", { kind });
         if (typeof picked === "string" && picked.trim()) {
+          const cleanPath = picked.trim();
+          settingsTargetMonIds.forEach((id) => { quickWpPathByMode[kind][id] = cleanPath; });
+          quickWpPathByMode[kind].__all = cleanPath;
           await invoke("set_theme_pack_media", {
             packId: settingsPackId,
             kind,
-            path: picked.trim(),
+            path: cleanPath,
             targetMonitorIds: settingsTargetMonIds
           });
           await refreshSettingsThemeData(false);
@@ -3618,6 +3826,8 @@ const RENDER = {
       const kind = settingsThemeMode === "video" ? "video" : "static";
       ensureSettingsTargetMonIds();
       try {
+        settingsTargetMonIds.forEach((id) => { delete quickWpPathByMode[kind][id]; });
+        delete quickWpPathByMode[kind].__all;
         await invoke("set_theme_pack_media", {
           packId: settingsPackId,
           kind,
@@ -3629,6 +3839,84 @@ const RENDER = {
       } catch (err) {
         toast(`Lỗi cập nhật: ${String(err)}`);
       }
+    });
+
+    btnQuickWpPick.addEventListener("click", async () => {
+      const kind = settingsThemeMode === "video" ? "video" : "static";
+      const wpPackId = activeWallpaperPackId();
+      ensureSettingsTargetMonIds();
+      try {
+        const picked = await invoke("pick_theme_bg_file", { kind });
+        if (typeof picked === "string" && picked.trim()) {
+          const cleanPath = picked.trim();
+          settingsTargetMonIds.forEach((id) => { quickWpPathByMode[kind][id] = cleanPath; });
+          quickWpPathByMode[kind].__all = cleanPath;
+          await invoke("set_theme_pack_media", {
+            packId: wpPackId,
+            kind,
+            path: cleanPath,
+            targetMonitorIds: settingsTargetMonIds
+          }).catch(() => {});
+          await refreshSettingsThemeData(false);
+          toast(kind === "video" ? "Đã chọn video! Bấm \"Áp dụng hình nền\" để chạy." : "Đã chọn ảnh! Bấm \"Áp dụng hình nền\" để đặt ngay.");
+        }
+      } catch (err) {
+        toast(`Không chọn được tệp: ${String(err)}`, "err");
+      }
+    });
+
+    btnQuickWpApply.addEventListener("click", async () => {
+      ensureSettingsTargetMonIds();
+      const kind = settingsThemeMode === "video" ? "video" : "static";
+      const wpPackId = activeWallpaperPackId();
+      const selectedPath = resolveQuickWpPath(kind, settingsTargetMonIds[0]);
+      if (kind === "video" && !selectedPath) {
+        toast("Chưa chọn video! Hãy bấm \"Chọn video nền…\" trước.");
+        return;
+      }
+      if (kind === "static" && !selectedPath) {
+        toast("Chưa chọn ảnh riêng — bấm \"Chọn ảnh nền…\" hoặc chọn Chủ đề trọn bộ bên dưới.");
+        return;
+      }
+      btnQuickWpApply.disabled = true;
+      try {
+        const res = await invoke("apply_theme_pack", {
+          packId: wpPackId,
+          mode: kind,
+          fitMode: settingsThemeFit,
+          monitorIndex: settingsThemeMon,
+          targetMonitorIds: settingsTargetMonIds,
+          pauseOnBattery: pauseBatteryInput.checked,
+          customBgPath: selectedPath,
+          keepWidgets: true
+        });
+        await refreshSettingsThemeData(false);
+        toast(res?.status_message || "Đã đổi hình nền (giữ nguyên widget)!");
+      } catch (err) {
+        toast(`Lỗi đổi hình nền: ${String(err)}`, "err");
+      } finally {
+        if (btnQuickWpApply.isConnected) btnQuickWpApply.disabled = false;
+      }
+    });
+
+    btnQuickWpStopVideo.addEventListener("click", async () => {
+      ensureSettingsTargetMonIds();
+      btnQuickWpStopVideo.disabled = true;
+      try {
+        for (const mid of settingsTargetMonIds) {
+          await invoke("stop_video_wallpaper", { monitorId: mid });
+        }
+        await refreshSettingsThemeData(false);
+        toast("Đã dừng video nền!");
+      } catch (err) {
+        toast(`Không thể dừng video nền: ${String(err)}`, "err");
+      } finally {
+        if (btnQuickWpStopVideo.isConnected) btnQuickWpStopVideo.disabled = false;
+      }
+    });
+
+    btnQuickWpUndo.addEventListener("click", () => {
+      btnUndoTheme.click();
     });
 
     btnApplyTheme.addEventListener("click", async () => {
@@ -3748,9 +4036,55 @@ const RENDER = {
       }
     });
 
+    const wpQuickCard = el("div", "desktop-wp-card card");
+    wpQuickCard.dataset.settingKey = "quick_wallpaper";
+    const wpQuickHead = el("div", "wp-quick-head");
+    wpQuickHead.append(
+      rowText("Hình nền màn hình", "Đổi ảnh tĩnh hoặc video động (MP4, WebM, MOV) trên từng màn hình mà không mất widget hiện tại."),
+      quickWpBadge
+    );
+    const wpQuickMonRow = el("div", "wp-quick-block");
+    wpQuickMonRow.append(el("span", "wp-quick-lbl", "Màn hình áp dụng"), quickWpMonsBar);
+
+    const makeQuickSeg = (id, curVal, opts, onPick) => {
+      const seg = el("div", "seg");
+      seg.id = id;
+      opts.forEach(([v, lbl]) => {
+        const b = el("button", curVal === v ? "on" : "", lbl);
+        b.type = "button";
+        b.dataset.v = v;
+        b.setAttribute("aria-pressed", String(curVal === v));
+        b.addEventListener("click", () => onPick(v));
+        seg.append(b);
+      });
+      return seg;
+    };
+    const quickModeSeg = makeQuickSeg("quickWpMode", settingsThemeMode, [["static", "Ảnh tĩnh"], ["video", "Video động"]], (v) => {
+      settingsThemeMode = v === "video" ? "video" : "static";
+      modeSel.value = settingsThemeMode;
+      renderSettingsThemeUi();
+    });
+    const quickFitSeg = makeQuickSeg("quickWpFit", settingsThemeFit, [["fill", "Phủ kín"], ["fit", "Vừa khung"]], (v) => {
+      settingsThemeFit = v === "fit" ? "fit" : "fill";
+      fitSel.value = settingsThemeFit;
+      renderQuickWpCard();
+    });
+    const wpQuickGrid = el("div", "wp-quick-grid");
+    const wpFieldMode = el("div", "wp-quick-block");
+    wpFieldMode.append(el("span", "wp-quick-lbl", "Loại hình nền"), quickModeSeg);
+    const wpFieldFit = el("div", "wp-quick-block");
+    wpFieldFit.append(el("span", "wp-quick-lbl", "Cách hiển thị"), quickFitSeg);
+    wpQuickGrid.append(wpFieldMode, wpFieldFit);
+
+    const wpQuickBox = el("div", "wp-quick-box");
+    const wpQuickActions = el("div", "wp-quick-actions");
+    wpQuickActions.append(btnQuickWpPick, btnQuickWpStopVideo, btnQuickWpUndo, btnQuickWpApply);
+    wpQuickBox.append(quickWpFileInfo, wpQuickActions);
+    wpQuickCard.append(wpQuickHead, wpQuickMonRow, wpQuickGrid, wpQuickBox);
+
     const presetRow = el("div", "desktop-setup card");
     const intro = el("div", "desktop-intro");
-    intro.append(el("div", "desktop-eyebrow", "KHÔNG GIAN CỦA BẠN"), el("h2", "", "Một chủ đề. Cả desktop."), el("p", "row-d", "Chọn bố cục widget rồi dùng ảnh hoặc video yêu thích của bạn."));
+    intro.append(el("div", "desktop-eyebrow", "CHỦ ĐỀ & BỐ CỤC WIDGET"), el("h2", "", "Chủ đề trọn bộ & Bộ Widget"), el("p", "row-d", "Chọn bộ widget dựng sẵn cho desktop. Để đổi riêng ảnh hoặc video nền, dùng khung Hình nền ngay phía trên."));
     function step(number, title, description, ...controls) {
       const block = el("section", "desktop-step");
       const heading = el("div", "desktop-step-heading");
@@ -3941,6 +4275,9 @@ const RENDER = {
     );
 
     p.append(
+      sectionLabel("Hình nền (Ảnh tĩnh & Video động)"),
+      wpQuickCard,
+      sectionLabel("Chủ đề & Bộ Widget dựng sẵn"),
       presetRow,
       sectionLabel("Widget trên màn hình nền"),
       card(
@@ -4674,10 +5011,9 @@ const RENDER = {
     }
 
     const gCredRow = el("div", "row col");
-    const advDetails = el("details", "cfg-details");
-    advDetails.open = !googleTasksStatus.has_default_creds;
+    const advDetails = el("section", "cfg-details");
     const advSummary = el(
-      "summary",
+      "h3",
       "cfg-details-sum",
       googleTasksStatus.has_default_creds
         ? "Tùy chọn nâng cao: Dùng mã kết nối Google riêng (không bắt buộc — đã cấu hình sẵn)"
@@ -4967,6 +5303,80 @@ const RENDER = {
       };
       requestAnimationFrame(() => refreshAcrylicStatus());
 
+      const keepAwakeStatusEl = el("div", "sub-note", "Đang tắt · Không can thiệp gói nguồn hệ thống.");
+      const keepAwakeRow = el("div", "row");
+      keepAwakeRow.appendChild(rowText(
+        "Giữ màn hình luôn sáng (Không ngủ)",
+        "Ngăn Windows tự tắt màn hình hoặc vào chế độ ngủ tạm thời bằng API hệ thống (mặc định tắt khi mở app)."
+      ));
+      const keepAwakeSw = el("button", "sw");
+      keepAwakeSw.type = "button";
+      keepAwakeSw.title = "Đang tắt — bấm để bật";
+      attachSwitchPress(keepAwakeSw);
+      let keepAwakeEnabledNow = false;
+      const applyKeepAwakeUi = (st) => {
+        if (!keepAwakeSw.isConnected) return;
+        keepAwakeEnabledNow = Boolean(st?.enabled);
+        keepAwakeSw.classList.toggle("on", keepAwakeEnabledNow);
+        keepAwakeSw.title = keepAwakeEnabledNow ? "Đang bật — bấm để tắt" : "Đang tắt — bấm để bật";
+        if (!st || !st.enabled) {
+          keepAwakeStatusEl.textContent = "Đang tắt · Máy tự tắt màn hình / ngủ theo cài đặt Windows bình thường.";
+        } else if (st.paused_reason === "low_battery") {
+          keepAwakeStatusEl.textContent = "Tạm dừng tự động do pin yếu (<= 20%) khi chưa cắm sạc.";
+        } else {
+          const modeTxt = st.mode === "system"
+            ? "Đang giữ máy thức (vẫn cho phép tắt màn hình)"
+            : "Đang giữ sáng màn hình & không ngủ";
+          const remTxt = st.remaining_secs !== null && st.remaining_secs !== undefined
+            ? `Còn ${Math.max(1, Math.ceil(Number(st.remaining_secs) / 60))} phút`
+            : "Luôn bật tới khi bạn tắt hoặc đóng Nimovay";
+          keepAwakeStatusEl.textContent = `${modeTxt} · ${remTxt}`;
+        }
+      };
+      const syncKeepAwakePrefs = () => {
+        invoke("set_keep_awake", {
+          enabled: keepAwakeEnabledNow,
+          mode: S.keepAwakeMode === "system" ? "system" : "display",
+          durationMins: Number(S.keepAwakeDuration) || 0,
+          pauseOnLowBattery: S.keepAwakePauseLowBattery !== false,
+          prefsOnly: true
+        }).then(applyKeepAwakeUi).catch(() => {});
+      };
+      keepAwakeSw.addEventListener("click", async () => {
+        keepAwakeSw.disabled = true;
+        try {
+          const res = await invoke("set_keep_awake", {
+            enabled: !keepAwakeEnabledNow,
+            mode: S.keepAwakeMode === "system" ? "system" : "display",
+            durationMins: Number(S.keepAwakeDuration) || 0,
+            pauseOnLowBattery: S.keepAwakePauseLowBattery !== false,
+            prefsOnly: false
+          });
+          if (res) applyKeepAwakeUi(res);
+        } catch (err) {
+          toast(`Không thể cập nhật giữ sáng màn hình: ${String(err)}`, "err");
+        } finally {
+          if (keepAwakeSw.isConnected) keepAwakeSw.disabled = false;
+        }
+      });
+      keepAwakeRow.appendChild(keepAwakeSw);
+
+      let keepAwakeSysAlive = true;
+      let unlistenKeepAwake = null;
+      pageCleanups.push(() => {
+        keepAwakeSysAlive = false;
+        if (typeof unlistenKeepAwake === "function") unlistenKeepAwake();
+      });
+      invoke("get_keep_awake_status").then((st) => {
+        if (keepAwakeSysAlive && st) applyKeepAwakeUi(st);
+      }).catch(() => {});
+      listen("island-keep-awake-status", (e) => {
+        if (keepAwakeSysAlive && e?.payload) applyKeepAwakeUi(e.payload);
+      }).then((fn) => {
+        if (!keepAwakeSysAlive && typeof fn === "function") fn();
+        else unlistenKeepAwake = fn;
+      }).catch(() => {});
+
       p.append(
         sectionLabel("Khởi động & Hướng dẫn"),
         card(
@@ -4978,6 +5388,31 @@ const RENDER = {
             }
           }),
           guideRow
+        ),
+        sectionLabel("Giữ màn hình luôn sáng (Không ngủ)"),
+        card(
+          keepAwakeRow,
+          keepAwakeStatusEl,
+          segRow(
+            "keepAwakeDuration",
+            "Thời lượng tự tắt",
+            "Tự động nhả sau mốc thời gian đã chọn (hoặc chuột phải trên nút trong Quick Panel để xoay nhanh)",
+            [[0, "Luôn bật"], [30, "30 phút"], [60, "1 giờ"], [120, "2 giờ"]],
+            syncKeepAwakePrefs
+          ),
+          segRow(
+            "keepAwakeMode",
+            "Chế độ giữ thức",
+            "Giữ sáng màn hình hoặc chỉ giữ máy thức khi tải tệp / build code",
+            [["display", "Giữ sáng màn hình"], ["system", "Chỉ giữ máy thức"]],
+            syncKeepAwakePrefs
+          ),
+          toggleRow(
+            "keepAwakePauseLowBattery",
+            "Tự dừng khi rút sạc & pin yếu (<= 20%)",
+            "Tránh quên tắt làm hao cạn pin trên laptop",
+            { after: syncKeepAwakePrefs }
+          )
         ),
         sectionLabel("Trung tâm điều khiển & Vật liệu kính"),
         card(
@@ -5130,6 +5565,15 @@ const RENDER = {
       selectRow("widgetEvent", "Sự kiện đếm ngược", "Mốc đếm ngược trên thẻ", eventOptions)
     );
 
+    const openShotRow = el("div", "row");
+    openShotRow.appendChild(rowText("Thư mục ảnh chụp màn hình", "Mở nhanh nơi lưu các ảnh chụp từ Nimovay"));
+    const btnOpenShots = el("button", "btn", `${uxSvg("folder", 13)}<span>Mở thư mục</span>`);
+    btnOpenShots.type = "button";
+    btnOpenShots.addEventListener("click", () => {
+      invoke("open_screenshots_folder").catch(() => {});
+    });
+    openShotRow.appendChild(btnOpenShots);
+
     p.append(
       sectionLabel("Thẻ tiện ích Đôi trên tai thỏ"),
       card(
@@ -5139,6 +5583,17 @@ const RENDER = {
       ),
       sectionLabel("Khay tệp, Clipboard & Trung tâm thông báo"),
       card(
+        toggleRow("quickLookEnabled", "Xem nhanh tệp bằng phím Space (Quick Look)", "Bấm Space trên tệp trong File Explorer hoặc Desktop để xem trước ngay (mũi tên đổi tệp, Esc đóng)", {
+          after: (v) => {
+            invoke("set_quick_look_enabled", { enable: !!v }).catch(() => {});
+          }
+        }),
+        segRow("shelfDragMode", "Chế độ kéo tệp ra khỏi Khay", "Sao chép giữ tệp gốc hoặc di chuyển sang thư mục đích", [
+          ["copy", "Sao chép"],
+          ["move", "Di chuyển"]
+        ]),
+        toggleRow("internalScreenshot", "Chụp ảnh màn hình tích hợp", "Chọn vùng hoặc cửa sổ trực tiếp, tự lưu vào Khay tệp & Clipboard"),
+        openShotRow,
         toggleRow("clipboard", "Ghi nhớ lịch sử Clipboard", "Lưu văn bản sao chép (tự bỏ qua trình quản lý mật khẩu)", {
           after: (v) => {
             invoke("set_clipboard_monitoring", { enable: !!v }).catch(() => {});
@@ -5167,7 +5622,7 @@ const RENDER = {
     top.innerHTML = `
       <div class="about-logo"><img src="assets/island-logo.png" alt="Nimovay Avatar" /></div>
       <div>
-        <div class="about-name">Nimovay 1.0.1</div>
+        <div class="about-name">Nimovay 1.0.2</div>
         <div class="row-d">Người bạn đồng hành thông minh, mang sức sống đến Windows với AI, tiện ích tương tác, thú cưng ảo và khả năng cá nhân hóa.</div>
       </div>`;
     const info = el("div", "row");
@@ -5180,7 +5635,7 @@ const RENDER = {
     const updRow = el("div", "row upd-head");
     const updTitle = rowText("Cập nhật Nimovay", "Kiểm tra, xem thay đổi, tải có xác minh và tự chọn lúc khởi động lại");
     const updBadges = el("div", "upd-badges");
-    const updVerBadge = el("span", "upd-badge", "v1.0.1");
+    const updVerBadge = el("span", "upd-badge", "v1.0.2");
     const updModeBadge = el("span", "upd-badge");
     const updChanBadge = el("span", "upd-badge");
     updBadges.append(updVerBadge, updModeBadge, updChanBadge);
@@ -5207,7 +5662,7 @@ const RENDER = {
 
     const updState = {
       status: "idle", // idle | checking | up_to_date | available | downloading | ready | network_error | verify_error
-      current: "1.0.1",
+      current: "1.0.2",
       latest: "",
       publishedAt: "",
       notes: "",
@@ -5230,7 +5685,7 @@ const RENDER = {
     };
 
     const applyModeBadges = () => {
-      updVerBadge.textContent = `v${updState.current || "1.0.1"}`;
+      updVerBadge.textContent = `v${updState.current || "1.0.2"}`;
       updModeBadge.textContent = updState.installMode === "portable" ? "Bản Portable" : "Bản cài đặt";
       updChanBadge.textContent = updState.isPersonal ? "Bản cá nhân" : "Bản công khai";
       updChanBadge.classList.toggle("is-personal", !!updState.isPersonal);
@@ -5747,6 +6202,13 @@ function navButton(pg) {
   b.dataset.id = pg.id;
   b.setAttribute("aria-current", pg.id === currentPage ? "page" : "false");
   b.innerHTML = `<span class="nav-ic" aria-hidden="true"><svg viewBox="0 0 16 16">${IC[pg.icon]}</svg></span><span class="nav-lbl">${pg.label}</span>`;
+  const descriptions = {
+    start: "Tất cả chức năng", island_pet: "Kiểu dáng · Linh vật · Trang ghim", music: "Trình phát · Sóng nhạc · Lời bài hát",
+    productivity: "Lịch · Việc cần làm · Tập trung", desktop: "Hình nền · Chủ đề · Widget", windows_tools: "Taskbar · Dock · Phím tắt",
+    ai: "Hỏi đáp · Dịch · Tóm tắt", general: "Khởi động · Dữ liệu · Thời tiết", about: "Phiên bản · Cập nhật · Trợ giúp"
+  };
+  const label = b.querySelector(".nav-lbl");
+  label.appendChild(el("small", "nav-description", descriptions[pg.id] || ""));
   b.addEventListener("click", () => navigateToPage(pg.id, pg.id !== currentPage));
   return b;
 }
@@ -5781,6 +6243,7 @@ const SETTINGS_SEARCH_CATALOG = [
   { page: "productivity", tab: "calendar", key: "calendarCompanion", title: "Lịch Âm / Dương & Google Calendar", desc: "Đồng bộ 2 chiều Google Calendar, xem lịch âm Việt Nam, xử lý xung đột", synonyms: "lich am duong google calendar su kien lich hop ngay dau tuan" },
   { page: "productivity", tab: "tasks", key: "todoOrdered", title: "Công việc & Đồng bộ Google Tasks", desc: "Quản lý việc cần làm, nhắc giờ bắt đầu/kết thúc và báo lại", synonyms: "viec can lam todo google tasks cong viec nhac viec" },
   { page: "productivity", tab: "focus", key: "pomoFocus", title: "Tập trung Pomodoro & Nhắc uống nước", desc: "Thời lượng tập trung, nghỉ ngắn/dài và mục tiêu uống nước mỗi ngày", synonyms: "pomodoro tap trung nghi ngoi uong nuoc suc khoe water" },
+  { page: "desktop", tab: "", key: "quick_wallpaper", title: "Đổi hình nền (Ảnh tĩnh & Video động)", desc: "Chọn ảnh JPG/PNG/WebP hoặc video MP4/WebM/MOV cho từng màn hình mà không mất widget", synonyms: "hinh nen wallpaper anh tinh video dong thay hinh nen mp4 webm" },
   { page: "desktop", tab: "", key: "enableWidgets", title: "Widget màn hình nền & Chủ đề desktop", desc: "Thêm Widget Lịch Âm/Dương, đổi bộ widget theo từng màn hình và giữ nguyên nền", synonyms: "widget man hinh nen desktop lich am duong khung crystal obsidian da man hinh" },
   { page: "desktop", tab: "", key: "wallpaperPauseOnFullApp", title: "Tự dừng hình nền động khi mở ứng dụng toàn màn hình", desc: "Tiết kiệm CPU và GPU khi chơi game hoặc phóng to cửa sổ", synonyms: "hinh nen dong video choi game toan man hinh tam dung tiet kiem pin ram cpu gpu" },
   { page: "desktop", tab: "", key: "enableScene", title: "Xem nhanh cửa sổ & Khôi phục cửa sổ", desc: "Thu gọn và chuyển cửa sổ cạnh trái (nâng cao)", synonyms: "scene xem nhanh cua so gom nhom khoi phuc cua so" },
@@ -5791,10 +6254,12 @@ const SETTINGS_SEARCH_CATALOG = [
   { page: "windows_tools", tab: "shortcuts", key: "globalHotkeys", title: "Phím tắt toàn cục & Góc nóng màn hình", desc: "Phím gọi AI, tìm kiếm nhanh, hút màu và hành động 4 góc màn hình", synonyms: "phim tat hotkeys goc nong hot corner chup anh man hinh" },
   { page: "ai", tab: "", key: "aiSystemPrompt", title: "Trợ lý AI — Tác vụ nhanh & Bộ não AI", desc: "Hỏi nhanh, Dịch, Tóm tắt, chọn mô hình và độ sâu phân tích", synonyms: "tro ly ai hoi dap dich tom tat mo hinh gemini claude chat" },
   { page: "general", tab: "system", key: "autostart", title: "Khởi động cùng Windows, Sao lưu & Đặt lại", desc: "Mở cùng máy, xuất/nhập bản sao lưu, xem lại hướng dẫn và giải phóng RAM", synonyms: "khoi dong autostart sao luu backup khoi phuc dat lai mac dinh ram" },
+  { page: "general", tab: "system", key: "keepAwakeMode", title: "Giữ màn hình luôn sáng (Không ngủ)", desc: "Ngăn tắt màn hình hoặc Sleep với hẹn giờ và bảo vệ pin yếu", synonyms: "giu man hinh sang khong ngu keep awake caffeine sleep pin yeu hen gio" },
   { page: "general", tab: "system", key: "quickPanelNativeAcrylic", title: "Trung tâm điều khiển, Yên lặng & Acrylic thật", desc: "Bật tắt chế độ Yên lặng Nimovay và hiệu ứng Windows Acrylic tùy chọn cho Control Center", synonyms: "trung tam dieu khien control center yen lang quiet mode acrylic dwm kinh mo" },
   { page: "general", tab: "weather", key: "weatherCity", title: "Vị trí tự động & Thời tiết", desc: "Nguồn định vị thực tế, khu vực theo dõi, độ C/F và cảnh báo mưa dông", synonyms: "vi tri tu dong gps thoi tiet thanh pho nhiet do canh bao mua" },
+  { page: "general", tab: "data", key: "quickLookEnabled", title: "Xem nhanh tệp Space (Quick Look) & Chụp màn hình", desc: "Xem trước ảnh/văn bản trong Explorer bằng phím Space, kéo thả 2 chiều và chụp vùng màn hình", synonyms: "quick look space xem nhanh tep explorer chup man hinh screenshot keo tha chuyen doi file pdf mp3 mp4" },
   { page: "general", tab: "data", key: "clipboard", title: "Thông báo nổi, Clipboard & Khay tệp", desc: "Xóa toàn bộ ảnh & lịch sử Clipboard, cảnh báo pin/âm lượng/độ sáng", synonyms: "clipboard sao chep khay tep thong bao noi hud am luong do sang pin" },
-  { page: "about", tab: "", key: "", title: "Giới thiệu, Kiểm tra cập nhật & An toàn", desc: "Phiên bản 1.0.1, khôi phục khẩn cấp toàn bộ và thoát Nimovay", synonyms: "gioi thieu cap nhat update thoat app phien ban" }
+  { page: "about", tab: "", key: "", title: "Giới thiệu, Kiểm tra cập nhật & An toàn", desc: "Phiên bản 1.0.2, khôi phục khẩn cấp toàn bộ và thoát Nimovay", synonyms: "gioi thieu cap nhat update thoat app phien ban" }
 ];
 
 let searchRenderToken = 0;
@@ -5916,6 +6381,25 @@ async function renderPage() {
   if (keepScroll) page.style.animation = "none";
   old.replaceWith(page);
   await RENDER[pg.id]?.(page);
+
+  const headings = [...page.querySelectorAll(":scope > .sec-lbl, .cfg-details > h3")];
+  if (headings.length > 1) {
+    const contents = el("nav", "settings-contents");
+    contents.setAttribute("aria-label", "Các mục trong trang");
+    contents.appendChild(el("span", "", "TRONG TRANG NÀY"));
+    headings.forEach((heading, index) => {
+      heading.id = `settings-section-${index}`;
+      const link = el("button", "", heading.textContent);
+      link.type = "button";
+      link.addEventListener("click", () => {
+        heading.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      });
+      contents.appendChild(link);
+    });
+    page.prepend(contents);
+  }
 
   if (pendingHighlightKey) {
     const key = pendingHighlightKey;

@@ -349,6 +349,7 @@ const OV_ICONS = {
   screen_mirror: '<rect x="2" y="4" width="20" height="13" rx="2.5" fill="currentColor" fill-opacity="0.12"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 9.5 10.5 13 7 13"/><path d="m17 13-3.5-3.5"/>',
   sound_flyout: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><circle cx="4" cy="12" r="2" fill="currentColor" fill-opacity="0.22"/><circle cx="12" cy="10" r="2" fill="currentColor" fill-opacity="0.22"/><circle cx="20" cy="14" r="2" fill="currentColor" fill-opacity="0.22"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2.5" fill="currentColor" fill-opacity="0.14"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.25" fill="currentColor" stroke="none"/>',
+  keep_awake: '<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z" fill="currentColor" fill-opacity="0.14"/><path d="M6 2v3M10 2v3M14 2v3"/>',
   sleep: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="currentColor" fill-opacity="0.14"/><path d="M16 4h4l-4 4h4"/>',
   restart: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
   shutdown: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
@@ -399,6 +400,7 @@ const CC_CONTROL_CATALOG = [
   { id: "hotspot", label: "Điểm phát sóng", kind: "shortcut", action: "ms-settings:network-mobilehotspot", hint: "Mở cài đặt Điểm phát sóng Windows", defaultVisible: true },
   { id: "lock", label: "Khóa máy", kind: "action", action: "lock", defaultVisible: true },
   { id: "screenshot", label: "Chụp màn hình", kind: "action", action: "screenshot", defaultVisible: true },
+  { id: "keep_awake", label: "Giữ sáng màn hình", kind: "toggle", defaultVisible: true },
   { id: "sleep", label: "Ngủ", kind: "action", action: "sleep", defaultVisible: true },
   { id: "display_project", label: "Chiếu màn hình", kind: "action", action: "display_project", defaultVisible: true },
   { id: "airplane", label: "Chế độ máy bay", kind: "shortcut", action: "ms-settings:network-airplanemode", hint: "Mở cài đặt Chế độ máy bay Windows", defaultVisible: true },
@@ -431,6 +433,7 @@ let qpActivePicker = ""; // "" | "wifi" | "bluetooth"
 let qpRadios = { wifi: true, bluetooth: true };
 let qpDarkMode = true;
 let qpFocusOn = false;
+let qpKeepAwake = { enabled: false, active: false, mode: "display", duration_mins: 0, remaining_secs: null, paused_reason: "" };
 let qpAudioOutputsOpen = false;
 let qpMixerOpen = false;
 let qpVolMuted = false;
@@ -522,6 +525,13 @@ function updateQpClock() {
   el.textContent = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+async function triggerOverlayScreenshot() {
+  closeOverlay();
+  setTimeout(async () => {
+    await invoke("capture_internal_screenshot", { mode: "area" }).catch(() => false);
+  }, 120);
+}
+
 /* Lucian UX/UI Prompt #003 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#003 */
 function attachHoldToConfirmTile(btn, tile) {
   const HOLD_MS = 1100;
@@ -546,6 +556,10 @@ function attachHoldToConfirmTile(btn, tile) {
     btn.classList.remove("is-holding");
     btn.style.setProperty("--shake", "paused");
     if (subEl) subEl.textContent = "Đang thực hiện...";
+    if (tile.action === "screenshot" && cachedSettings.internalScreenshot !== false) {
+      await triggerOverlayScreenshot();
+      return;
+    }
     await invoke("run_system_action", { action: tile.action }).catch(() => {});
     closeOverlay();
   };
@@ -697,6 +711,17 @@ function renderQpTiles(hw = qpLastHw) {
     } else if (tile.id === "focus") {
       isOn = qpFocusOn;
       subHint = qpFocusOn ? "Đang bật" : "Đang tắt";
+    } else if (tile.id === "keep_awake") {
+      isOn = Boolean(qpKeepAwake?.enabled);
+      if (!isOn) {
+        subHint = "Đã tắt · Chuột phải để hẹn giờ";
+      } else if (qpKeepAwake.paused_reason === "low_battery") {
+        subHint = "Tạm dừng do pin yếu (<= 20%)";
+      } else if (qpKeepAwake.remaining_secs !== null && qpKeepAwake.remaining_secs !== undefined) {
+        subHint = `Đang bật · Còn ${Math.max(1, Math.ceil(Number(qpKeepAwake.remaining_secs) / 60))} phút`;
+      } else {
+        subHint = qpKeepAwake.mode === "system" ? "Đang bật (Giữ máy thức)" : "Đang bật (Luôn sáng)";
+      }
     } else if (tile.id === "battery_saver") {
       isOn = Boolean(curHw?.is_power_saver);
       subHint = isOn ? "Đang bật · Mở Cài đặt Windows" : "Đang tắt · Mở Cài đặt Windows";
@@ -733,6 +758,28 @@ function renderQpTiles(hw = qpLastHw) {
     if (isHoldTile && !ccEditing) {
       attachHoldToConfirmTile(btn, tile);
     }
+    if (tile.id === "keep_awake" && !ccEditing) {
+      btn.addEventListener("contextmenu", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const cycle = [0, 30, 60, 120];
+        const curDur = qpKeepAwake?.enabled ? (Number(qpKeepAwake.duration_mins) || 0) : -1;
+        const idx = cycle.indexOf(curDur);
+        const nextDur = cycle[(idx + 1) % cycle.length];
+        const mode = cachedSettings.keepAwakeMode === "system" ? "system" : "display";
+        const lowBat = cachedSettings.keepAwakePauseLowBattery !== false;
+        const res = await invoke("set_keep_awake", {
+          enabled: true,
+          mode,
+          durationMins: nextDur,
+          pauseOnLowBattery: lowBat,
+          prefsOnly: false
+        }).catch(() => null);
+        if (res && typeof res === "object") qpKeepAwake = res;
+        renderQpTiles(curHw);
+        showToast(nextDur > 0 ? `Giữ sáng màn hình: ${nextDur} phút` : "Giữ sáng màn hình: Luôn bật");
+      });
+    }
 
     btn.addEventListener("click", async (e) => {
       e.stopPropagation();
@@ -763,7 +810,32 @@ function renderQpTiles(hw = qpLastHw) {
         showToast(qpFocusOn ? "Đã bật chế độ Tập trung (Pomodoro)" : "Đã tắt chế độ Tập trung");
         return;
       }
+      if (tile.id === "keep_awake") {
+        const nextOn = !qpKeepAwake?.enabled;
+        const mode = cachedSettings.keepAwakeMode === "system" ? "system" : "display";
+        const dur = Number(cachedSettings.keepAwakeDuration) || 0;
+        const lowBat = cachedSettings.keepAwakePauseLowBattery !== false;
+        const res = await invoke("set_keep_awake", {
+          enabled: nextOn,
+          mode,
+          durationMins: dur,
+          pauseOnLowBattery: lowBat,
+          prefsOnly: false
+        }).catch(() => null);
+        if (res && typeof res === "object") qpKeepAwake = res;
+        renderQpTiles(curHw);
+        showToast(
+          nextOn
+            ? (dur > 0 ? `Đã bật giữ sáng màn hình (${dur} phút)` : "Đã bật giữ màn hình luôn sáng")
+            : "Đã tắt giữ màn hình luôn sáng"
+        );
+        return;
+      }
       if (tile.action) {
+        if (tile.action === "screenshot" && cachedSettings.internalScreenshot !== false) {
+          await triggerOverlayScreenshot();
+          return;
+        }
         await invoke("run_system_action", { action: tile.action }).catch((err) => {
           showToast(String(err || "Không mở được chức năng hệ thống"));
         });
@@ -1055,14 +1127,18 @@ function applyQpAcrylicClass() {
 
 async function refreshQuickPanel() {
   updateQpClock();
-  const [radios, bright, dark, hw, media, acStatus] = await Promise.all([
+  const [radios, bright, dark, hw, media, acStatus, keepAwake] = await Promise.all([
     invoke("get_radio_states").catch(() => null),
     invoke("get_display_brightness").catch(() => null),
     invoke("get_windows_dark_mode").catch(() => null),
     invoke("get_hardware_tick").catch(() => null),
     invoke("get_system_media", { knownSongKey: qpLastSongKey }).catch(() => null),
-    invoke("get_quick_panel_acrylic_status").catch(() => null)
+    invoke("get_quick_panel_acrylic_status").catch(() => null),
+    invoke("get_keep_awake_status").catch(() => null)
   ]);
+  if (keepAwake && typeof keepAwake === "object") {
+    qpKeepAwake = keepAwake;
+  }
   if (acStatus && typeof acStatus.active === "boolean") {
     qpAcrylicActive = Boolean(acStatus.active && acStatus.supported);
   } else {
@@ -1839,6 +1915,10 @@ async function executeQsItem(item) {
     } else if (item.kind === "overlay") {
       await invoke("toggle_overlay_window", { kind: item.target }).catch(() => {});
     } else if (item.kind === "sys") {
+      if (item.action === "screenshot" && cachedSettings.internalScreenshot !== false) {
+        await triggerOverlayScreenshot();
+        return;
+      }
       await invoke("run_system_action", { action: item.action }).catch(() => {});
       closeOverlay();
     }
@@ -2263,6 +2343,14 @@ listen("island-brightness", (e) => {
     updateSliderCssVal(slB);
   }
   if (valB) valB.textContent = `${p.level}%`;
+}).catch(() => {});
+
+listen("island-keep-awake-status", (e) => {
+  if (!e?.payload || typeof e.payload !== "object") return;
+  qpKeepAwake = e.payload;
+  if (currentView === "quick_panel") {
+    renderQpTiles();
+  }
 }).catch(() => {});
 
 listen("island-clipboard-image", (e) => {
