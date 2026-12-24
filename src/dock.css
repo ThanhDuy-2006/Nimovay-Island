@@ -1,0 +1,569 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  color: var(--fg);
+  user-select: none;
+}
+
+.dock-stage {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.dock-bar {
+  position: fixed;
+  left: 50%;
+  bottom: var(--dock-bottom, 10px);
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dock-gap, 7px);
+  padding: 7px 12px;
+  border-radius: 20px;
+  max-width: min(calc(var(--dock-max-w, 92) * 1vw), calc(100vw - 24px));
+  transition: transform 320ms var(--ease-open, cubic-bezier(0.22, 1, 0.36, 1)), opacity 240ms var(--ease-open, ease);
+}
+.dock-bar.liquid-glass-surface {
+  border-radius: var(--lg-radius-card, 24px);
+  background:
+    var(--lg-refract-sheen),
+    color-mix(in srgb, var(--lg-tint, rgba(20, 24, 36, 0.72)) calc(var(--dock-alpha, 0.85) * 100%), transparent);
+  border: 1px solid var(--lg-border, rgba(255, 255, 255, 0.28));
+  box-shadow: var(--lg-shadow);
+  backdrop-filter: blur(var(--lg-blur-px, 24px)) saturate(var(--lg-saturate, 175%));
+  -webkit-backdrop-filter: blur(var(--lg-blur-px, 24px)) saturate(var(--lg-saturate, 175%));
+}
+html[data-theme-mode="light"] .dock-bar.liquid-glass-surface {
+  background:
+    var(--lg-refract-sheen),
+    color-mix(in srgb, var(--lg-tint-elevated, rgba(248, 250, 255, 0.88)) calc(var(--dock-alpha, 0.85) * 100%), transparent);
+  border-color: rgba(255, 255, 255, 0.88);
+  box-shadow: var(--lg-shadow);
+}
+html.reduce-fx .dock-bar.liquid-glass-surface,
+.reduce-fx .dock-bar.liquid-glass-surface {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: color-mix(in srgb, var(--surface-bg, rgba(16, 18, 25, 0.94)) calc(var(--dock-alpha, 0.9) * 100%), transparent);
+}
+.dock-bar.auto-hidden {
+  transform: translateX(-50%) translateY(calc(100% + 26px));
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 260ms var(--ease-close, cubic-bezier(0.4, 0, 0.2, 1)), opacity 220ms var(--ease-close, ease);
+}
+
+.dock-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dock-gap, 7px);
+}
+.dock-group:empty {
+  display: none;
+}
+
+.dock-sep {
+  width: 1px;
+  height: calc(var(--dock-icon, 48px) * 0.68);
+  align-self: center;
+  background: var(--glass-border);
+  margin: 0 2px;
+}
+
+.dock-item {
+  position: relative;
+  width: var(--dock-icon, 48px);
+  height: var(--dock-icon, 48px);
+  border: 0;
+  padding: 0;
+  border-radius: 13px;
+  background: var(--card-bg);
+  color: var(--fg);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: bottom center;
+  transform: scale(var(--mag, 1)) translateY(calc((var(--mag, 1) - 1) * -18px));
+  transition: transform var(--dur-hover, 150ms) var(--ease-open, var(--spring-phy)), background var(--dur-hover, 150ms) ease, box-shadow var(--dur-hover, 150ms) ease;
+}
+.dock-item:hover {
+  background: var(--card-bg-hover);
+}
+.dock-item.dragging {
+  opacity: 0.45;
+}
+.dock-item.running::after {
+  content: "";
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent);
+}
+.dock-item[data-tip]:hover::before {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 10px);
+  top: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: rgba(12, 16, 24, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.dock-ico-box {
+  width: 78%;
+  height: 78%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: calc(var(--dock-icon, 48px) * 0.46);
+  overflow: hidden;
+  border-radius: 10px;
+}
+.dock-ico-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.grid-ico {
+  background: linear-gradient(145deg, #2563eb, #0ea5e9);
+  color: #ffffff;
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+.dock-dl-ico {
+  background: linear-gradient(145deg, #3b82f6, #0284c7);
+  color: #ffffff;
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.dock-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Popover Preview */
+.dock-popover {
+  position: fixed;
+  bottom: 84px;
+  left: calc(50% - 124px);
+  width: 248px;
+  padding: 9px;
+  border-radius: 14px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.dp-hdr {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dp-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.dp-acts {
+  display: flex;
+  gap: 4px;
+}
+.dp-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--card-bg);
+  color: var(--fg);
+  font-size: 10px;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.dp-btn.danger:hover {
+  background: rgba(239, 68, 68, 0.85);
+  color: #fff;
+}
+.dp-thumb {
+  height: 128px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.dp-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Downloads Stack */
+.dock-downloads {
+  position: fixed;
+  bottom: 82px;
+  right: 20px;
+  width: 274px;
+  max-height: 310px;
+  padding: 10px;
+  border-radius: 15px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ddl-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+}
+.ddl-hdr-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.ddl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+}
+.ddl-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--card-bg);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.ddl-row:hover {
+  background: var(--card-bg-hover);
+}
+.ddl-row-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-muted);
+  flex: none;
+}
+.ddl-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Context Menu */
+.dock-ctx {
+  position: fixed;
+  min-width: 175px;
+  padding: 6px;
+  border-radius: 13px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 20;
+}
+.ctx-btn {
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.ctx-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.ctx-btn:hover {
+  background: var(--accent);
+  color: #fff;
+}
+.ctx-btn.danger {
+  color: #f87171;
+}
+.ctx-btn.danger:hover {
+  background: #ef4444;
+  color: #fff;
+}
+
+.dk-svg {
+  width: 58%;
+  height: 58%;
+  display: block;
+  flex: none;
+  pointer-events: none;
+}
+.dk-svg-sm {
+  width: 13px;
+  height: 13px;
+  display: block;
+  flex: none;
+  pointer-events: none;
+}
+.dp-btn .dk-svg-sm {
+  width: 11px;
+  height: 11px;
+}
+
+/* Right Status Cluster (Ref Image 4) */
+.dock-status-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.dock-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--lg-subcard-bg, rgba(255, 255, 255, 0.09));
+  border: 1px solid var(--lg-subcard-border, rgba(255, 255, 255, 0.16));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+html[data-theme-mode="light"] .dock-status-pill {
+  background: rgba(255, 255, 255, 0.68);
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.dock-stat-btn {
+  position: relative;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  border-radius: 999px;
+  height: 26px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.dock-stat-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+html[data-theme-mode="light"] .dock-stat-btn:hover {
+  background: rgba(15, 23, 42, 0.08);
+}
+.dock-stat-btn.is-off {
+  opacity: 0.55;
+}
+.dock-stat-btn[data-tip]:hover::before,
+.dock-clock-btn[data-tip]:hover::before,
+.dock-perf-btn[data-tip]:hover::before {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: rgba(12, 16, 24, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.dk-stat-svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+.dock-bat-btn {
+  padding: 0 6px;
+  gap: 4px;
+}
+.dock-bat-shell {
+  position: relative;
+  width: 19px;
+  height: 10px;
+  margin-right: 4px;
+  border-radius: 3px;
+  border: 1.4px solid currentColor;
+  padding: 1px;
+  display: inline-flex;
+  align-items: center;
+}
+.dock-bat-shell::after {
+  content: "";
+  position: absolute;
+  right: -3.5px;
+  top: 2px;
+  width: 2px;
+  height: 4px;
+  border-radius: 0 1px 1px 0;
+  background: currentColor;
+}
+.dock-bat-fill {
+  display: block;
+  height: 100%;
+  border-radius: 1.5px;
+  background: #22c55e;
+  transition: width 180ms ease;
+}
+.dock-bat-btn.is-mid .dock-bat-fill { background: #f59e0b; }
+.dock-bat-btn.is-low .dock-bat-fill { background: #ef4444; }
+.dock-bat-bolt {
+  display: inline-flex;
+  align-items: center;
+  color: #fbbf24;
+}
+.dock-bat-bolt svg {
+  width: 10px;
+  height: 10px;
+}
+.dock-bat-pct {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.dock-clock-btn,
+.dock-perf-btn {
+  position: relative;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  padding: 3px 6px;
+  border-radius: 10px;
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  line-height: 1.15;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.14s ease;
+}
+.dock-clock-btn:hover,
+.dock-perf-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+html[data-theme-mode="light"] .dock-clock-btn:hover,
+html[data-theme-mode="light"] .dock-perf-btn:hover {
+  background: rgba(15, 23, 42, 0.08);
+}
+.dock-clock-btn {
+  align-items: flex-end;
+}
+.dock-clock-time {
+  font-size: 12px;
+  font-weight: 700;
+}
+.dock-clock-date {
+  font-size: 10px;
+  color: var(--fg-muted);
+}
+.dock-perf-btn {
+  align-items: flex-start;
+  gap: 1px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+.dock-perf-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.dock-perf-row b {
+  color: #fbbf24;
+  font-weight: 700;
+}
+html[data-theme-mode="light"] .dock-perf-row b {
+  color: #b45309;
+}
+
+.dock-popover {
+  bottom: calc(var(--dock-bottom, 10px) + var(--dock-icon, 48px) + 24px);
+}
+.dock-downloads {
+  bottom: calc(var(--dock-bottom, 10px) + var(--dock-icon, 48px) + 22px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-bar,
+  .dock-bar.auto-hidden,
+  .dock-item,
+  .dock-popover,
+  .dock-downloads,
+  .dock-ctx,
+  .ctx-btn,
+  .dp-btn,
+  .ddl-row {
+    transition-duration: 0.001ms !important;
+  }
+  .dock-item {
+    transform: none !important;
+  }
+}

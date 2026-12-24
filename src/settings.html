@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cài đặt Nimovay</title>
+  <link rel="icon" type="image/png" href="assets/island-logo.png" />
+  <link rel="stylesheet" href="theme-tokens.css" />
+  <link rel="stylesheet" href="settings.css" />
+<link rel="stylesheet" href="unified-ui.css" />
+  <link rel="stylesheet" href="settings-design.css" />
+  <link rel="stylesheet" href="hifi-ui.css" />
+</head>
+<body data-ui="settings" class="studio-settings">
+  <div class="win" id="win">
+    <!-- THANH BÊN -->
+    <aside class="side" data-tauri-drag-region>
+      <div class="side-brand" data-tauri-drag-region>
+        <span class="settings-brand-mark" aria-hidden="true"><img src="assets/island-logo.png" alt=""></span>
+        <div class="side-brand-info" data-tauri-drag-region>
+          <span class="side-brand-title" data-tauri-drag-region>Nimovay</span>
+          <span class="side-brand-ver" data-tauri-drag-region>v1.0.3 · Tiếng Việt</span>
+        </div>
+      </div>
+      <div class="nav-search-wrap">
+        <svg class="nav-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+        </svg>
+        <input type="text" aria-label="Tìm cài đặt" id="navSearchInput" class="nav-search-input" placeholder="Tìm mọi cài đặt (Ctrl+F)..." autocomplete="off" />
+        <button type="button" id="navSearchClear" class="nav-search-clear" title="Xóa từ khóa tìm kiếm" aria-label="Xóa từ khóa">×</button>
+      </div>
+      <div class="settings-nav-label">KHÔNG GIAN CỦA BẠN</div>
+      <nav class="nav" id="nav"></nav>
+      <div class="nav-bottom" id="navBottom"></div>
+    </aside>
+
+    <!-- NỘI DUNG -->
+    <main class="content">
+      <header class="content-hdr" data-tauri-drag-region>
+        <div class="nav-hist-btns">
+          <button type="button" class="nav-hist-btn" id="btnNavBack" disabled title="Quay lại trang trước (Alt+←)">‹</button>
+          <button type="button" class="nav-hist-btn" id="btnNavFwd" disabled title="Đi tới trang sau (Alt+→)">›</button>
+        </div>
+        <div class="content-hdr-titles" data-tauri-drag-region>
+          <span class="settings-kicker" data-tauri-drag-region>CÀI ĐẶT NIMOVAY</span>
+          <h1 id="pageTitle" data-tauri-drag-region>Bắt đầu với Nimovay</h1>
+          <span class="content-hdr-sub" id="pageSubTitle" data-tauri-drag-region>Chọn mục tiêu sử dụng hoặc tùy chỉnh từng phần theo nhu cầu</span>
+        </div>
+        <div class="settings-save-status" id="settingsSaveStatus" role="status" aria-live="polite" hidden></div>
+        <button class="settings-close" id="btnWinClose" aria-label="Đóng cài đặt" title="Đóng cửa sổ cài đặt (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg></button>
+      </header>
+      <div class="page-scroll" id="pageScroll">
+        <div class="page" id="page"></div>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="settingsConfirmDialog" class="settings-confirm-dialog" aria-labelledby="confirmDlgTitle" aria-describedby="confirmDlgDesc">
+    <div class="scd-head">
+      <span class="scd-ico" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>
+      </span>
+      <h2 id="confirmDlgTitle">Xác nhận thao tác</h2>
+    </div>
+    <p id="confirmDlgDesc" class="scd-desc"></p>
+    <ul id="confirmDlgScope" class="scd-scope"></ul>
+    <div class="scd-actions">
+      <button type="button" id="confirmDlgCancel" class="btn">Hủy</button>
+      <button type="button" id="confirmDlgOk" class="btn danger">Xác nhận</button>
+    </div>
+  </dialog>
+
+  <div class="ux u435-rg" id="toast" role="region" aria-label="Thông báo"></div>
+
+  <script src="vn-lunar.js"></script>
+  <script src="widget-collections.js"></script>
+  <script src="settings.js"></script>
+<script src="ui-preferences.js"></script>
+</body>
+</html>

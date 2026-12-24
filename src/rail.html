@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme-mode="dark" data-accent="auto">
+<head>
+  <link rel="icon" type="image/png" href="assets/island-logo.png" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nimovay Rail</title>
+  <link rel="stylesheet" href="theme-tokens.css" />
+  <link rel="stylesheet" href="rail.css" />
+<link rel="stylesheet" href="unified-ui.css" />
+</head>
+<body data-ui="rail">
+  <div class="rail-stage" id="railStage">
+    <div class="rail-bar" id="railBar">
+      <div class="rail-pill glass-surface" id="railLeftPill">
+        <button type="button" class="rail-btn brand" id="btnRailBrand" title="Menu Hệ thống Nimovay"><img src="assets/island-logo.png" alt="" class="rail-brand-logo">
+          <span>Nimovay</span>
+        </button>
+        <span class="rail-app-name" id="railAppName">Desktop</span>
+        <div class="rail-menus" id="railAppMenus"></div>
+      </div>
+
+      <div class="rail-center-gap" id="railCenterGap" aria-hidden="true"></div>
+
+      <div class="rail-pill glass-surface" id="railRightPill">
+        <button type="button" class="rail-btn" id="btnRailWifi" title="Mạng Wi-Fi">
+          <svg class="rl-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.82a15 15 0 0 1 20 0L12 19.5Z" fill="currentColor" fill-opacity="0.14" stroke="none"/><path d="M2 8.82a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M8.8 16a5.5 5.5 0 0 1 6.4 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg>
+          <span id="railWifiTxt">Wi-Fi</span>
+        </button>
+        <span class="rail-stat" id="railBattery" title="Pin hệ thống">
+          <svg class="rl-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="7" width="16.5" height="10" rx="2.2" fill="currentColor" fill-opacity="0.14"/><rect x="5" y="9.5" width="9" height="5" rx="0.8" fill="currentColor" stroke="none"/><path d="M21.5 10.5v3"/></svg>
+          <span>100%</span>
+        </span>
+        <button type="button" class="rail-btn icon" id="btnRailSearch" title="Tìm kiếm nhanh (Ctrl+Space)">
+          <svg class="rl-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="currentColor" fill-opacity="0.14"/><path d="M20 20l-4.2-4.2"/></svg>
+        </button>
+        <button type="button" class="rail-btn icon" id="btnRailPanel" title="Bảng điều khiển nhanh">
+          <svg class="rl-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="currentColor" fill-opacity="0.14"/><circle cx="15" cy="12" r="2" fill="currentColor" fill-opacity="0.14"/><circle cx="10" cy="18" r="2" fill="currentColor" fill-opacity="0.14"/></svg>
+        </button>
+        <span class="rail-clock tabular" id="railClock">00:00</span>
+      </div>
+    </div>
+
+    <div class="rail-drop glass-surface anim-pop" id="railDrop" hidden></div>
+  </div>
+  <script src="rail.js"></script>
+<script src="ui-preferences.js"></script>
+</body>
+</html>

@@ -1,0 +1,119 @@
+/* Transparent widget-only reference collections. No desktop background rules. */
+.widget-card.style-frameless[data-ref-style] {
+  width: calc(var(--ref-width) * var(--ref-scale)) !important;
+  height: calc(var(--ref-height) * var(--ref-scale)) !important;
+  min-height: 0 !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  contain: layout style;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
+  text-shadow: 0 1px 8px #0006;
+}
+.widget-card.style-frameless[data-ref-style]:hover { border: 0; background: transparent; }
+.widget-card[data-ref-style] .wc-body {
+  width: var(--ref-width);
+  height: var(--ref-height);
+  min-height: 0;
+  flex-shrink: 0;
+  padding: 0;
+  gap: 0;
+  transform: scale(var(--ref-scale));
+  transform-origin: top left;
+}
+.wc-reference { position: relative; width: 100%; height: 100%; color: var(--w-c1,#fff); }
+.ref-time { font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
+.ref-brush-time .ref-time { font: italic 700 92px/1.05 "MistyScript","Segoe Script",cursive; letter-spacing: -4px; }
+.ref-small-time .ref-time { font: 300 48px/1.2 var(--font-ui); letter-spacing: -2px; }
+.ref-pill-time .ref-time { margin: 4px auto; padding: 3px 24px 7px; width: max-content; max-width: 100%; border-radius: 999px; background: var(--w-c2,#8de0c3); color: var(--w-c1,#27312e); font: 650 64px/1 var(--font-ui); letter-spacing: -3px; text-shadow: none; }
+.ref-thin-time { display: flex; justify-content: center; font: 200 116px/1 var(--font-ui); letter-spacing: -9px; }
+.ref-thin-time span + span { color: var(--w-c2,#b8e633); }
+.ref-script-day .ref-day { text-align: center; font: 400 112px/1 "MistyScript","Segoe Script",cursive; white-space: nowrap; }
+.ref-spaced-day .ref-day { text-align: center; font: 300 55px/1.3 var(--font-ui); text-transform: uppercase; letter-spacing: 17px; }
+.ref-poster-date { padding-left: 28px; }
+.ref-poster-number { position: absolute; inset: 0 0 auto 0; font: 900 245px/.95 Impact,"Arial Narrow",sans-serif; letter-spacing: -14px; opacity: .73; }
+.ref-poster-over { position: absolute; top: 112px; left: 50px; right: 8px; display: flex; flex-direction: column; gap: 10px; }
+.ref-poster-over strong { font: 900 calc(47px * var(--ref-poster-month-scale,1))/1.1 Impact,"Arial Narrow",sans-serif; text-transform: uppercase; color: var(--w-c2,#f54861); letter-spacing: -1px; }
+.ref-poster-over span { font-size: 17px; font-weight: 650; }
+.ref-week-vertical { position: absolute; top: 166px; left: 24px; writing-mode: vertical-rl; text-transform: uppercase; font-size: 9px; font-weight: 650; letter-spacing: .5px; }
+.ref-poem-day { position: absolute; top: 0; width: 100%; text-align: center; font: 300 65px/1 var(--font-ui); }
+.ref-poem-day small { font-size: 23px; color: var(--w-c2); margin-left: 8px; }
+.ref-poem-month { position: absolute; top: 18px; left: 0; right: 0; text-align: center; font: 400 calc(154px * var(--ref-month-scale,1))/1 "MistyScript","Segoe Script",cursive; }
+.ref-poem-week { position: absolute; top: 180px; left: calc(50% - 9px); width: 18px; text-transform: uppercase; font: 400 14px/1.4 var(--font-ui); writing-mode: vertical-rl; text-orientation: upright; letter-spacing: 4px; }
+.ref-quote-text { padding: 8px 12px 0; text-align: center; font-size: 16px; font-weight: 450; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+.ref-author { margin-top: 14px; text-align: center; font-size: 13px; color: var(--w-c2); }
+.ref-label-text { padding: 4px 6px; font: 350 50px/1.1 var(--font-ui); letter-spacing: 8px; }
+.ref-calendar-heading { text-align: center; font: 400 73px/1 "MistyScript","Segoe Script",cursive; }
+.ref-calendar-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 8px 4px; width: 86%; margin: 5px auto 0; text-align: center; font-size: 13px; }
+.ref-calendar-grid b { font-size: 12px; font-weight: 500; opacity: .75; }
+.ref-calendar-grid span { display: grid; place-items: center; min-height: 20px; border-radius: 50%; }
+.ref-calendar-grid .is-today { color: var(--w-c2); outline: 1px solid currentColor; font-weight: 750; }
+.ref-editorial-calendar .ref-calendar-heading { display: none; }
+.ref-editorial-calendar .ref-calendar-grid { position: absolute; top: 10px; right: 0; width: 66%; font-size: 9px; gap: 4px 0; opacity: .75; }
+.ref-editorial-calendar .ref-calendar-grid b { font-size: 9px; }
+.ref-editorial-calendar .ref-calendar-grid span { min-height: 14px; }
+.ref-calendar-date { position: absolute; top: 30px; left: 0; font: 900 210px/.9 Impact,"Arial Narrow",sans-serif; letter-spacing: -15px; opacity: .36; }
+.ref-calendar-script { position: absolute; top: 54px; right: -5px; font: 400 calc(142px * var(--ref-month-scale,1))/1 "MistyScript","Segoe Script",cursive; transform: rotate(-9deg); }
+.ref-calendar-week { position: absolute; bottom: 34px; left: 0; right: 0; font-size: 25px; font-weight: 700; color: var(--w-c2); text-transform: uppercase; letter-spacing: 3px; }
+.ref-player { display: flex; align-items: center; gap: 14px; padding: 10px 14px; background: #10151a88; border: 1px solid #ffffff20; border-radius: 13px; color: #fff; text-shadow: none; }
+.ref-media-art.wc-media-art { width: 86px; height: 86px; flex: none; display: grid; place-items: center; border-radius: 5px; overflow: hidden; background: #ffffff18; }
+.ref-media-art img { width: 100%; height: 100%; object-fit: cover; }
+.ref-media-meta { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
+.ref-media-meta strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 16px; line-height: 1.3; font-weight: 600; }
+.ref-media-meta > span { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .8; }
+.ref-media-controls { display: flex; align-items: center; gap: 12px; }
+.ref-media-controls .wc-media-btn { width: 26px; height: 26px; background: transparent; border: 0; color: inherit; }
+.ref-text-player { text-align: center; padding: 8px; }
+.ref-text-player .ref-media-controls { justify-content: center; }
+.ref-text-player .ref-media-meta strong { font-size: 21px; }
+.ref-wave .wc-bloom-wave { height: 100%; width: 100%; opacity: .8; color: var(--w-c2); }
+.ref-wave .wc-bloom-wave svg { width: 100%; height: 100%; }
+.ref-lyric-lines { display: flex; flex-direction: column; justify-content: space-evenly; height: 100%; padding: 8px 12px; text-align: center; }
+.ref-lyric-lines p { margin: 0; font-size: 20px; line-height: 1.5; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; opacity: .42; }
+.ref-lyric-lines p[data-ref-line="current"] { font-size: 27px; font-weight: 650; opacity: 1; }
+.ref-battery { display: flex; align-items: center; gap: 9px; font-size: 18px; }
+.ref-battery svg { width: 30px; height: 30px; }
+.ref-battery small { font-size: 13px; }
+.widget-card[data-ref-style="listening"] .wc-mlist { transform: scale(.9); transform-origin: top left; }
+.widget-card[data-ref-style="rail"] .wc-mrail { height: 100%; justify-content: space-evenly; gap: 8px; }
+.widget-card[data-ref-style="rail"] .wc-mrail-btn { width: 32px; height: 32px; flex: 0 1 32px; }
+.widget-card[data-ref-style="rail"] .wc-mrail-btn svg { width: 26px; height: 26px; }
+.widget-card[data-ref-style="bars"] .wc-mv-meta,
+.widget-card[data-ref-style="bars"] .wc-mv-timeline { display: none; }
+.widget-card[data-ref-style="bars"] .wc-mv-spectrum { color: var(--w-c2); }
+.dwg-reference-collections { display: grid; gap: 12px; margin-bottom: 22px; }
+.dwg-reference-collections h3 { margin: 0; font-size: 15px; letter-spacing: -.3px; }
+.dwg-reference-collections > p { margin: 0 0 4px; color: var(--fg-muted); font-size: 11px; line-height: 1.6; }
+.dwg-reference-card { display: grid; grid-template-columns: 1fr auto; min-width: 0; gap: 6px 10px; padding: 0 0 14px; overflow: hidden; border: 1px solid var(--glass-border); border-radius: 16px; background: var(--card-bg); color: var(--fg); text-align: left; font: inherit; cursor: pointer; }
+.dwg-reference-card:hover { border-color: var(--accent); }
+.dwg-reference-card:disabled { opacity: .6; cursor: wait; }
+.dwg-reference-card > img { display: block; grid-column: 1/-1; width: 100%; height: auto; aspect-ratio: 16/9; object-fit: contain; background: #31363b; }
+.dwg-reference-label { padding-left: 14px; margin-top: 6px; font-size: 13px; font-weight: 700; }
+.dwg-reference-count { grid-column: 1/-1; padding: 0 14px; color: var(--fg-muted); font-size: 10px; }
+.dwg-reference-desc { grid-column: 1/-1; padding: 0 14px; color: var(--fg-muted); font-size: 11px; line-height: 1.6; }
+.dwg-reference-action { grid-column: 1/-1; margin: 5px 14px 0; padding: 8px 12px; border-radius: 999px; background: var(--accent-soft); color: var(--fg); text-align: center; font-size: 11px; font-weight: 650; }
+
+.widget-card[data-ref-style="bars"] .wc-mv-artist,
+.widget-card[data-ref-style="bars"] .wc-mv-title,
+.widget-card[data-ref-style="bars"] .wc-mv-ctrls,
+.widget-card[data-ref-style="bars"] .wc-mv-track,
+.widget-card[data-ref-style="bars"] .wc-mv-elapsed,
+.widget-card[data-ref-style="bars"] .wc-mv-dur { display: none; }
+.widget-card[data-ref-style="bars"] .wc-mv,
+.widget-card[data-ref-style="bars"] .wc-mv-stage,
+.widget-card[data-ref-style="bars"] .wc-mv-wave-wrap { width: 100%; height: 100%; min-height: 0; padding: 0; }
+.widget-card[data-ref-style="bars"] .wc-mv-bars { width: 100%; height: 80%; justify-content: space-evenly; }
+.widget-card[data-ref-style="bars"] .wc-mv-bar { background: var(--w-c2); }
+.widget-card[data-collection="scarlet_night"] .ref-poster-number,
+.widget-card[data-collection="crimson_cloud"] .ref-poster-number { color: var(--w-c2); }
+.widget-card[data-collection="scarlet_night"] .ref-poster-over strong,
+.widget-card[data-collection="crimson_cloud"] .ref-poster-over strong { color: var(--w-c1); }
+
+.widget-card.style-frameless[data-ref-style] .wc-body,
+.widget-card.style-frameless[data-ref-style] .wc-reference { overflow: visible; }
+.ref-poem-week { top: 172px; width: 22px; height: 170px; font-size: 12px; letter-spacing: 2px; white-space: nowrap; }
+.ref-editorial-calendar .ref-calendar-script { left: 0; right: 0; width: 100%; text-align: center; font-size: calc(130px * var(--ref-month-scale,1)); }

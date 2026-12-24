@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme-mode="dark" data-accent="auto">
+<head>
+  <link rel="icon" type="image/png" href="assets/island-logo.png" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nimovay Desktop Widgets &amp; Scene</title>
+  <link rel="stylesheet" href="theme-tokens.css" />
+  <link rel="stylesheet" href="widgets.css" />
+  <link rel="stylesheet" href="widget-collections.css" />
+  <link rel="stylesheet" href="widget-liquid.css" />
+  <link rel="stylesheet" href="widget-bulk.css" />
+<link rel="stylesheet" href="unified-ui.css" />
+</head>
+<body data-ui="widgets">
+  <!-- DESKTOP WIDGETS CANVAS (?view=widgets) -->
+  <div class="dw-stage" id="widgetsStage" hidden>
+    <div id="widgetsCanvas"></div>
+
+    <!-- Menu chuột phải widget -->
+    <div class="dw-ctx glass-surface anim-pop" id="widgetCtxMenu" hidden role="menu" aria-label="Tùy chọn Widget"></div>
+
+    <!-- Ngăn kéo Thư viện & Quản lý Widget -->
+    <aside class="dw-gallery glass-surface anim-pop" id="widgetGallery" hidden aria-label="Thư viện Desktop Widgets">
+      <div class="dwg-hdr">
+        <div class="dwg-hdr-title">
+          <span class="dwg-hdr-ico" aria-hidden="true">
+            <svg class="dw-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="8" height="8" rx="2" fill="currentColor" fill-opacity="0.16"/>
+              <rect x="13" y="3" width="8" height="8" rx="2"/>
+              <rect x="3" y="13" width="8" height="8" rx="2"/>
+              <rect x="13" y="13" width="8" height="8" rx="2" fill="currentColor" fill-opacity="0.16"/>
+            </svg>
+          </span>
+          <span>Thư viện Widgets</span>
+        </div>
+        <button type="button" class="dw-close-btn" id="btnCloseGallery" title="Đóng" aria-label="Đóng thư viện Widgets">
+          <svg class="dw-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="dwg-view-tabs" id="dwgViewTabs" role="tablist" aria-label="Chế độ xem Widgets">
+        <button type="button" class="dwg-vtab on" data-gview="library" role="tab" aria-selected="true">Thư viện</button>
+        <button type="button" class="dwg-vtab" data-gview="themes" role="tab" aria-selected="false">Chủ đề</button>
+        <button type="button" class="dwg-vtab" data-gview="active" role="tab" aria-selected="false">Đang ghim <b class="dwg-count-pill tabular" id="dwgActiveCount">0</b></button>
+      </div>
+
+      <div class="dwg-scroll">
+        <div class="dwg-sec" id="dwgLibrarySection">
+          <div class="dwg-search-wrap">
+            <svg class="dw-svg-sm dwg-search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+            </svg>
+            <input type="search" id="widgetSearchInput" class="dwg-search-input" placeholder="Tìm widget hoặc chủ đề..." autocomplete="off" aria-label="Tìm widget hoặc chủ đề" />
+          </div>
+          <div class="dwg-cats" id="widgetCatTabs" role="tablist" aria-label="Nhóm widget">
+            <button type="button" class="dwg-cat on" data-cat="all">Tất cả</button>
+            <button type="button" class="dwg-cat" data-cat="liquid">Kính lỏng</button>
+            <button type="button" class="dwg-cat" data-cat="bloom">Pastel Bloom</button>
+            <button type="button" class="dwg-cat" data-cat="misty">Misty Forest</button>
+            <button type="button" class="dwg-cat" data-cat="mond">Mond</button>
+            <button type="button" class="dwg-cat" data-cat="robot">Robot</button>
+            <button type="button" class="dwg-cat" data-cat="clock">Đồng hồ</button>
+            <button type="button" class="dwg-cat" data-cat="system">Hệ thống</button>
+            <button type="button" class="dwg-cat" data-cat="utility">Tiện ích</button>
+          </div>
+          <div class="dwg-list" id="widgetGalleryList"></div>
+        </div>
+
+        <div class="dwg-sec" id="dwgPresetSection" hidden>
+          <div class="dwg-sec-hdr">
+            <span class="dwg-sec-title">Chủ đề Desktop &amp; Hình nền</span>
+          </div>
+          <div class="dwg-sub dwg-preset-hint">Chọn Ảnh tĩnh hoặc Video của tôi cho từng chủ đề; mỗi chủ đề nhớ video riêng.</div>
+          <div class="dwg-theme-controls" id="dwgThemeControls">
+            <div class="dwg-mon-picker" id="themeMonitorPicker" role="group" aria-label="Chọn màn hình áp dụng"></div>
+            <div class="dwg-theme-row">
+              <div class="dwg-bgmode-seg" id="themeBgModeSeg" role="group" aria-label="Chế độ nền">
+                <button type="button" class="dwg-bgmode-btn" data-bgmode="static">Ảnh tĩnh</button>
+                <button type="button" class="dwg-bgmode-btn on" data-bgmode="video">Video của tôi</button>
+              </div>
+              <div class="dwg-bgmode-seg" id="themeFitModeSeg" role="group" aria-label="Tỷ lệ căn ảnh nền">
+                <button type="button" class="dwg-bgmode-btn on" data-fitmode="fill">Phủ kín</button>
+                <button type="button" class="dwg-bgmode-btn" data-fitmode="fit">Vừa khung</button>
+              </div>
+            </div>
+            <div class="dwg-theme-row">
+              <button type="button" class="dwg-ctrl-btn" id="btnToggleLayoutLock" aria-pressed="false">Khóa bố cục</button>
+              <button type="button" class="dwg-ctrl-btn" id="btnThemeUndo" disabled>Hoàn tác</button>
+            </div>
+            <label class="dwg-sub"><input type="checkbox" id="themePauseOnBattery" checked /> Tạm dừng video khi dùng pin</label>
+            <div class="dwg-theme-status" id="dwgThemeStatus"></div>
+          </div>
+          <div class="dwg-presets" id="widgetPresetList"></div>
+        </div>
+
+        <div class="dwg-sec" id="dwgActiveSection" hidden>
+          <div class="dwg-sec-hdr">
+            <span class="dwg-sec-title">Quản lý widget &amp; màn hình</span>
+            <button type="button" class="dwg-clear-btn" id="btnClearAllWidgets" hidden>Xóa tất cả</button>
+          </div>
+          <div class="dwg-sub">Bấm Sửa để đổi nội dung. Chọn Sắp xếp để kéo widget đến vị trí mong muốn.</div>
+          <button type="button" class="dwg-arrange-btn" id="btnArrangeWidgets">Sắp xếp widget trên Desktop</button>
+          <div class="dwg-active-list" id="widgetActiveList"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Trình chỉnh sửa từng Widget -->
+    <section class="dw-editor glass-surface anim-pop" id="widgetEditor" hidden aria-label="Chỉnh sửa Widget">
+      <div class="dwe-hdr">
+        <div class="dwe-hdr-title">
+          <span class="dwg-hdr-ico" aria-hidden="true">
+            <svg class="dw-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9"/>
+              <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" fill="currentColor" fill-opacity="0.16"/>
+            </svg>
+          </span>
+          <span id="wEdTitle">Chỉnh sửa Widget</span>
+        </div>
+        <button type="button" class="dw-close-btn" id="btnCloseEditor" title="Đóng" aria-label="Đóng trình chỉnh sửa">
+          <svg class="dw-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="dwe-move-hint">Kéo tay nắm trên widget để đổi vị trí. Giữ Shift khi thả để đặt tự do.</div>
+      <div class="dwe-body" id="wEdBody"></div>
+      <div class="dwe-foot">
+        <button type="button" class="dwe-btn danger" id="btnEdDelete">
+          <svg class="dw-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M6 6l1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14"/>
+          </svg>
+          <span>Xóa widget</span>
+        </button>
+        <button type="button" class="dwe-btn primary" id="btnEdDone">Xong</button>
+      </div>
+    </section>
+
+    <aside id="widgetArrangeBar" class="dw-arrange-bar glass-surface" hidden aria-label="Sắp xếp widget">
+      <div><strong>Sắp xếp widget</strong><span>Kéo tay nắm · Giữ Shift để đặt tự do</span></div>
+      <button type="button" class="dwe-btn primary" id="btnFinishArrange">Xong</button>
+    </aside>
+
+    <!-- Thông báo hoàn tác xóa -->
+    <div class="dw-toast glass-surface anim-pop" id="widgetToast" hidden role="status" aria-live="polite">
+      <span id="widgetToastMsg">Đã xóa widget</span>
+      <button type="button" class="dw-toast-undo" id="btnWidgetUndo">Hoàn tác</button>
+    </div>
+
+    <!-- Hộp thoại Thêm / Sửa Sự kiện Lịch (dùng lớp phủ tùy chỉnh để đồng bộ vùng nhận chuột Win32) -->
+    <div id="calendarEventBackdrop" class="cal-event-backdrop" hidden>
+      <div id="calendarEventDialog" class="cal-event-dialog" role="dialog" aria-modal="true" aria-labelledby="calDlgTitle">
+        <form id="calendarEventForm">
+          <div class="ced-hdr">
+            <h2 id="calDlgTitle">Thêm lịch mới</h2>
+            <button type="button" class="dw-close-btn" id="calEvClose" aria-label="Đóng">
+              <svg class="dw-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div id="calEvReadOnlyNote" class="ced-ro-note" hidden>Sự kiện này thuộc lịch chỉ xem (ví dụ lịch ngày lễ) nên không thể chỉnh sửa hoặc xóa.</div>
+          <label class="ced-field">
+            <span>Tên sự kiện</span>
+            <input type="text" id="calEvTitle" maxlength="120" required placeholder="Ví dụ: Họp nhóm, Sinh nhật, Nhắc lịch…" />
+          </label>
+          <label class="ced-check">
+            <input type="checkbox" id="calEvAllDay" />
+            <span>Sự kiện cả ngày</span>
+          </label>
+          <div class="ced-row2">
+            <label class="ced-field">
+              <span>Ngày bắt đầu</span>
+              <input type="date" id="calEvStartDate" required />
+            </label>
+            <label class="ced-field" id="calEvStartTimeWrap">
+              <span>Giờ bắt đầu</span>
+              <input type="time" id="calEvStartTime" value="09:00" />
+            </label>
+          </div>
+          <div class="ced-row2">
+            <label class="ced-field">
+              <span>Ngày kết thúc</span>
+              <input type="date" id="calEvEndDate" required />
+            </label>
+            <label class="ced-field" id="calEvEndTimeWrap">
+              <span>Giờ kết thúc</span>
+              <input type="time" id="calEvEndTime" value="10:00" />
+            </label>
+          </div>
+          <label class="ced-field">
+            <span>Lưu vào lịch</span>
+            <select id="calEvCalendar"></select>
+          </label>
+          <label class="ced-field">
+            <span>Địa điểm (tùy chọn)</span>
+            <input type="text" id="calEvLocation" maxlength="160" placeholder="Phòng họp hoặc địa chỉ…" />
+          </label>
+          <label class="ced-field">
+            <span>Ghi chú</span>
+            <textarea id="calEvDesc" rows="2" maxlength="500" placeholder="Nội dung ghi nhớ thêm…"></textarea>
+          </label>
+          <div class="ced-actions">
+            <button type="button" class="dwe-btn danger" id="calEvDelete" hidden>Xóa lịch</button>
+            <div class="ced-actions-right">
+              <button type="button" class="dwe-btn" id="calEvCancel">Hủy</button>
+              <button type="submit" class="dwe-btn primary" id="calEvSave">Lưu lịch</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal Thêm / Sửa Công việc (Tasks Widget) -->
+    <div class="cal-event-backdrop" id="taskEditorBackdrop" hidden>
+      <div class="cal-event-dialog glass-surface" id="taskEditorDialog" role="dialog" aria-modal="true" aria-labelledby="taskDlgTitle">
+        <div class="cal-dlg-head">
+          <h3 id="taskDlgTitle">Thêm công việc mới</h3>
+          <button type="button" class="dwe-close" id="taskEdClose" aria-label="Đóng">×</button>
+        </div>
+        <form class="cal-dlg-form" id="taskEditorForm">
+          <label class="ced-field">
+            <span>Tên công việc</span>
+            <input type="text" id="taskEdTitle" required maxlength="200" placeholder="Ví dụ: Gửi báo cáo, 14:30 Họp nhóm…" />
+          </label>
+          <label class="ced-field">
+            <span>Hạn hoàn thành (tùy chọn)</span>
+            <input type="date" id="taskEdDue" />
+          </label>
+          <label class="ced-field">
+            <span>Ghi chú (tùy chọn)</span>
+            <textarea id="taskEdNotes" rows="2" maxlength="500" placeholder="Nội dung ghi nhớ thêm…"></textarea>
+          </label>
+          <label class="ced-check" id="taskEdDoneWrap" hidden>
+            <input type="checkbox" id="taskEdDone" />
+            <span>Đã hoàn thành</span>
+          </label>
+          <div class="ced-actions">
+            <button type="button" class="dwe-btn danger" id="taskEdDelete" hidden>Xóa việc</button>
+            <div class="ced-actions-right">
+              <button type="button" class="dwe-btn" id="taskEdCancel">Hủy</button>
+              <button type="submit" class="dwe-btn primary" id="taskEdSave">Lưu việc</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE WORKSPACE STRIP (?view=scene) -->
+  <aside class="scene-strip glass-surface" id="sceneStage" hidden aria-label="Scene Workspace">
+    <div class="sc-acts">
+      <button type="button" class="sc-btn" id="btnSceneTuck" title="Cất hết cửa sổ vào cạnh trái">
+        <svg class="dw-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16" fill="currentColor" fill-opacity="0.16"/><path d="m16 9-3 3 3 3"/>
+        </svg>
+        <span>Cất hết</span>
+      </button>
+      <button type="button" class="sc-btn" id="btnSceneRestore" title="Khôi phục tất cả cửa sổ">
+        <svg class="dw-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
+        </svg>
+        <span>Hiện lại</span>
+      </button>
+    </div>
+    <div class="sc-cards" id="sceneCards"></div>
+  </aside>
+
+  <script src="vn-lunar.js"></script>
+  <script src="widget-collections.js"></script>
+  <script src="widget-liquid.js"></script>
+  <script src="widgets.js"></script>
+  <script src="widget-bulk.js"></script>
+<script src="ui-preferences.js"></script>
+</body>
+</html>

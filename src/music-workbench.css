@@ -1,0 +1,92 @@
+/* Shared panel geometry matches the supplied desktop reference. */
+.brand { font-size:16px; margin-bottom:23px; }
+.brand-logo { width:28px;height:28px;border-radius:8px; }
+.brand-sub { display:none; }
+.app { grid-template-columns:204px minmax(0,1fr); }
+.sidebar { padding:18px 10px 12px; }
+.sidebar,.workspace { border-radius:20px; }
+.nav-item { min-height:38px;font-size:11px; }
+.collection-art { aspect-ratio:1;display:block;position:relative; }
+.collection-art .track-art { width:100%;height:100%; }
+.collection-art .track-art:not(:first-child) { display:none; }
+.collection-cards { max-width:900px;gap:14px; }
+.collection-card { padding:7px 7px 11px;border-radius:14px; }
+.collection-play { bottom:10px;right:10px;top:auto; }
+.track-row { min-height:57px; }
+.track-row.current { box-shadow:inset 2px 0 var(--accent); }
+.topbar { height:60px; }
+#searchForm { max-width:530px;height:38px; }
+.account { border-radius:999px; }
+.side-bottom { gap:7px; }
+.nav-playlist .track-art { width:30px;height:30px;border-radius:5px;flex:none; }.nav-playlist-meta { overflow:hidden;min-width:0;text-align:left; }.nav-playlist-meta strong { display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:550;color:var(--text); }.nav-playlist-meta small { color:var(--dim);font-size:9px; }
+.music-artist-profile { display:none; }
+body[data-music-view=artist] .music-artist-profile:not(:empty) { display:flex;align-items:center;gap:25px;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));background:color-mix(in srgb,var(--surface) 94%,var(--accent));border-radius:14px;padding:25px;margin:20px 0 25px; }
+.music-artist-profile>.track-art { width:110px;height:110px;border-radius:50%;flex:none; }
+.artist-info { min-width:0; }.artist-info h1 { margin:6px 0 10px;font-size:28px; }.artist-info .eyebrow { color:var(--accent);font-size:9px; }
+.artist-stats,.artist-description { color:var(--dim);font-size:11px;line-height:1.7;margin:7px 0; }.artist-description { display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere; }
+.artist-link { display:block;padding:0;text-align:left; }.artist-link:hover { color:var(--text);text-decoration:underline; }
+.np-header .window-controls { margin-left:8px; }
+.np-header>img { width:23px;height:23px; }
+.np-detail { padding:18px; }
+#shuffleAll { background:var(--raised);border:1px solid var(--line);font-size:11px;min-height:36px; }
+body[data-music-view="collections"] #shuffleAll,body[data-music-view="sc_playlists"] #shuffleAll { display:none; }
+.favorite-search { min-width:150px;max-width:260px;margin-left:auto;padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:var(--raised);color:var(--text);font-size:11px; }
+.library-filters { flex-wrap:wrap; }
+body.music-settings-open #content>:not(#musicSettings) { display:none!important; }
+.music-settings { padding:16px 0 22px;max-width:1120px;margin:0 auto; }
+.ms-heading { display:flex;align-items:center;gap:12px;margin:3px 0 24px; }
+.ms-heading h1 { margin:0;font-size:24px;letter-spacing:-.5px; }
+.ms-heading .eyebrow { font-size:8px;color:var(--dim); }
+.ms-caption { margin-left:auto;color:var(--dim);font-size:11px; }
+.ms-tabs { display:flex;gap:7px;flex-wrap:wrap;margin-bottom:22px; }
+.ms-tab { font-size:11px;padding:8px 13px;color:var(--dim);border-radius:999px;min-height:34px; }
+.ms-tab[aria-selected=true],.ms-chip[aria-pressed=true] { background:var(--accent);color:var(--on-accent); }
+.ms-card { border:1px solid var(--line);border-radius:15px;background:color-mix(in srgb,var(--surface) 90%,transparent);padding:23px 25px; }
+.ms-card h2 { font-size:16px;margin:0 0 8px; }
+.ms-card h3 { font-size:12px;margin:24px 0 12px; }
+.ms-description { margin:0 0 24px;color:var(--dim);font-size:12px;line-height:1.8;max-width:700px; }
+.ms-switch,.ms-field { display:flex;align-items:center;gap:18px;justify-content:space-between;max-width:600px;margin:18px 0;font-size:12px;min-height:34px; }
+.ms-switch input { appearance:none;flex:none;position:relative;width:36px;height:20px;margin:0;border-radius:999px;background:var(--raised);border:1px solid var(--line);cursor:pointer; }
+.ms-switch input::after { content:'';position:absolute;width:14px;height:14px;top:2px;left:3px;border-radius:50%;background:var(--text);transition:transform .16s; }
+.ms-switch input:checked { background:var(--accent); }
+.ms-switch input:checked::after { background:var(--on-accent);transform:translateX(15px); }
+.ms-field select { min-width:180px;max-width:55%;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--text);font-size:11px; }
+.ms-field input[type=range] { width:50%; }
+.ms-presets { display:flex;flex-wrap:wrap;gap:8px;margin:22px 0; }
+.ms-chip { font-size:11px;color:var(--dim);min-height:32px;padding:6px 12px;border-radius:999px;background:var(--raised); }
+.ms-graph { background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 8px;margin:25px 0 20px; }
+.ms-graph svg { display:block;width:100%;height:90px;overflow:visible; }
+.eq-grid { fill:none;stroke:var(--line);stroke-width:1; }
+.eq-curve { fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round; }
+.ms-graph circle { fill:var(--accent); }
+.ms-bands { display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:8px;padding:2px 0 16px; }
+.ms-band { display:flex;flex-direction:column;align-items:center;gap:16px;font-size:10px;color:var(--dim);min-width:0; }
+.ms-band output { color:var(--text);font-variant-numeric:tabular-nums; }
+.ms-band input { writing-mode:vertical-lr;direction:rtl;height:134px;width:22px;accent-color:var(--accent); }
+.ms-footnote { font-size:10px;color:var(--dim);margin:12px 0 0; }
+.ms-colors { display:flex;gap:10px;flex-wrap:wrap; }
+.ms-color { display:flex;align-items:center;gap:9px;flex-direction:row-reverse;padding:10px 13px;font-size:11px;border:1px solid var(--line);border-radius:9px;color:var(--dim); }
+.ms-color[aria-pressed=true] { border-color:var(--accent);color:var(--text);background:var(--raised); }
+.ms-color i { width:12px;height:12px;border-radius:50%;background:var(--accent); }
+.ms-color[data-color=cyan] i { background:#49d3df; }.ms-color[data-color=violet] i { background:#b87bfa; }.ms-color[data-color=orange] i { background:#ff923f; }.ms-color[data-color=pink] i { background:#eb80b7; }
+.ms-preview { display:grid;grid-template-columns:46px 1fr;gap:3px 14px;align-items:center;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:26px; }
+.ms-preview>.track-art { grid-row:span 2;width:46px;height:46px; }.ms-preview>span { color:var(--dim);font-size:11px; }
+.ms-logo { width:54px;height:54px;object-fit:contain;margin-bottom:20px; }
+.quick-audio { position:absolute;right:24px;bottom:100px;width:320px;max-width:calc(100vw - 32px);z-index:22;padding:18px;border:1px solid var(--glass-border,var(--line));border-radius:20px;background:color-mix(in srgb,var(--surface) 84%,transparent);backdrop-filter:blur(28px) saturate(1.4);box-shadow:var(--glass-highlight,none),0 18px 48px #0006;opacity:0;transform:translateY(8px) scale(.96);transition:opacity 180ms cubic-bezier(.22,1,.36,1), transform 180ms cubic-bezier(.22,1,.36,1); }
+.quick-audio.is-open { opacity:1;transform:translateY(0) scale(1); }
+.qa-header { display:flex;align-items:center;justify-content:space-between;margin-bottom:8px; }.qa-header h2 { font-size:14px;margin:0; }.qa-header .icon-button { width:34px;height:34px;border-radius:999px; }
+.quick-audio .qa-volume { margin:14px 0;font-size:11px; }.quick-audio .qa-volume input[type=range] { width:46%; }
+.quick-audio .qa-field { display:flex;align-items:center;gap:14px;justify-content:space-between;margin:14px 0;font-size:11px;min-height:34px; }.quick-audio .qa-field select { min-width:140px;padding:6px 10px;border:1px solid var(--line);border-radius:999px;background:var(--raised);color:var(--text);font-size:11px; }
+.quick-audio .ms-switch { font-size:11px;margin:16px 0 0; }.quick-audio .ms-presets { margin:14px 0;gap:6px; }.quick-audio .ms-chip { font-size:10px;min-height:32px;padding:5px 10px; }.quick-audio>.quiet { color:var(--accent);font-size:11px;min-height:32px;display:inline-flex;align-items:center; }
+html:root body[data-ui="music"][data-music-tone=graphite] { --bg:#14151b;--surface:#20222c;--sidebar:#1a1c25;--raised:#2e313e; }
+html:root body[data-ui="music"][data-music-tone=ink] { --bg:#060607;--surface:#0e0e10;--sidebar:#09090b;--raised:#202023; }
+html:root body[data-ui="music"]:is([data-music-tone=ink],[data-music-tone=graphite],[data-music-tone=midnight]) { --text:#f4f6fc;--dim:#a8b1c4;--line:#b4c6e525;--on-accent:#10131a;background:var(--bg); }
+html:root body[data-ui="music"][data-music-tone=midnight] { --bg:#090f19;--surface:#111d2c;--sidebar:#0d1723;--raised:#253344; }
+html:root body[data-ui="music"][data-music-accent=cyan] { --accent:#49d3df;--accent-rgb:73,211,223;--on-accent:#10131a; }
+html:root body[data-ui="music"][data-music-accent=violet] { --accent:#b87bfa;--accent-rgb:184,123,250;--on-accent:#10131a; }
+html:root body[data-ui="music"][data-music-accent=orange] { --accent:#ff923f;--accent-rgb:255,146,63;--on-accent:#10131a; }
+html:root body[data-ui="music"][data-music-accent=pink] { --accent:#eb80b7;--accent-rgb:235,128,183;--on-accent:#10131a; }
+@media(min-width:1500px){.app{grid-template-columns:228px minmax(0,1fr)}.collection-art{aspect-ratio:1}.music-settings{padding:12px 14px}}
+@media(max-width:1000px){.app{grid-template-columns:172px minmax(0,1fr)}.ms-card{padding:18px}.ms-caption{display:none}.ms-tabs{gap:3px}.ms-tab{padding:7px 10px}.collection-cards{gap:9px}}
+@media(max-width:760px){.app{grid-template-columns:64px minmax(0,1fr)}.brand-logo{width:30px;height:30px}.sidebar{padding:16px 6px}.sidebar .nav-item{font-size:0}.ms-heading h1{font-size:21px}.ms-card{padding:14px}.ms-description{font-size:11px}.ms-bands{gap:2px}.ms-band{font-size:9px;gap:12px}.ms-band input{height:110px;width:18px}.ms-tabs{margin-bottom:14px}.ms-tab{font-size:10px}.favorite-search{margin-left:0}.collection-art{aspect-ratio:1}.ms-field{gap:8px}.ms-field select{min-width:130px}.quick-audio{right:12px;bottom:90px}}
+@media(prefers-reduced-motion:reduce){.ms-switch input::after,.quick-audio{transition:none;transform:none}}

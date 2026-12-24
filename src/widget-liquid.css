@@ -1,0 +1,1362 @@
+/* ============================================================================
+   NIMOVAY LIQUID GLASS DESKTOP WIDGET STYLES
+   Uses CSS-simulated Liquid Glass tokens from theme-tokens.css (--lg-*)
+   ============================================================================ */
+
+/* Explicit per-type widths matching window.LiquidWidgets.getBounds() */
+.widget-card[data-wtype="glass_strip"] { width: 780px; min-height: 88px; }
+.widget-card.size-sm[data-wtype="glass_strip"] { width: 680px; min-height: 82px; }
+.widget-card.size-lg[data-wtype="glass_strip"] { width: 880px; min-height: 94px; }
+
+.widget-card[data-wtype="weather_hero"] { width: 320px; min-height: 294px; }
+.widget-card.size-sm[data-wtype="weather_hero"] { width: 280px; min-height: 266px; }
+.widget-card.size-lg[data-wtype="weather_hero"] { width: 360px; min-height: 316px; }
+
+.widget-card[data-wtype="prayer_times"],
+.widget-card[data-wtype="vinyl_media"],
+.widget-card[data-wtype="calendar_agenda"],
+.widget-card[data-wtype="memo_checklist"] { width: 364px; min-height: 120px; }
+.widget-card.size-sm[data-wtype="prayer_times"],
+.widget-card.size-sm[data-wtype="vinyl_media"],
+.widget-card.size-sm[data-wtype="calendar_agenda"],
+.widget-card.size-sm[data-wtype="memo_checklist"] { width: 316px; min-height: 110px; }
+.widget-card.size-lg[data-wtype="prayer_times"],
+.widget-card.size-lg[data-wtype="vinyl_media"],
+.widget-card.size-lg[data-wtype="calendar_agenda"],
+.widget-card.size-lg[data-wtype="memo_checklist"] { width: 416px; min-height: 132px; }
+
+.widget-card[data-wtype="hybrid_clock"] { width: 300px; min-height: 118px; }
+.widget-card.size-sm[data-wtype="hybrid_clock"] { width: 256px; min-height: 108px; }
+.widget-card.size-lg[data-wtype="hybrid_clock"] { width: 340px; min-height: 128px; }
+
+.widget-card[data-wtype="media_strip"] { width: 320px; min-height: 84px; }
+.widget-card.size-sm[data-wtype="media_strip"] { width: 280px; min-height: 78px; }
+.widget-card.size-lg[data-wtype="media_strip"] { width: 360px; min-height: 92px; }
+
+.widget-card[data-wtype="tasks_today"],
+.widget-card[data-wtype="notes_glass"],
+.widget-card[data-wtype="day_card"],
+.widget-card[data-wtype="battery_ring"],
+.widget-card[data-wtype="water_ring"],
+.widget-card[data-wtype="led_clock"],
+.widget-card[data-wtype="weather_mini"] { width: 184px; min-height: 118px; }
+.widget-card.size-sm[data-wtype="tasks_today"],
+.widget-card.size-sm[data-wtype="notes_glass"],
+.widget-card.size-sm[data-wtype="day_card"],
+.widget-card.size-sm[data-wtype="battery_ring"],
+.widget-card.size-sm[data-wtype="water_ring"],
+.widget-card.size-sm[data-wtype="led_clock"],
+.widget-card.size-sm[data-wtype="weather_mini"] { width: 162px; min-height: 108px; }
+.widget-card.size-lg[data-wtype="tasks_today"],
+.widget-card.size-lg[data-wtype="notes_glass"],
+.widget-card.size-lg[data-wtype="day_card"],
+.widget-card.size-lg[data-wtype="battery_ring"],
+.widget-card.size-lg[data-wtype="water_ring"],
+.widget-card.size-lg[data-wtype="led_clock"],
+.widget-card.size-lg[data-wtype="weather_mini"] { width: 212px; min-height: 128px; }
+
+.widget-card[data-wtype="minimal_clock"] { width: 300px; min-height: 94px; }
+.widget-card.size-sm[data-wtype="minimal_clock"] { width: 240px; min-height: 82px; }
+.widget-card.size-lg[data-wtype="minimal_clock"] { width: 360px; min-height: 104px; }
+
+.widget-card.style-liquid-glass .lg-empty,
+.widget-card .lg-ag-empty {
+  font-size: 11px;
+  color: var(--fg-muted);
+  opacity: 0.85;
+}
+
+/* ── Strip 4-in-1 & Sub-modules ────────────────────────────── */
+.lg-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  align-items: stretch;
+  width: 100%;
+}
+.lg-strip-cell {
+  background: var(--lg-subcard-bg, rgba(255, 255, 255, 0.085));
+  border: 1px solid var(--lg-subcard-border, rgba(255, 255, 255, 0.16));
+  border-radius: 18px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.lg-strip-clock { flex: 1.05 1 0; }
+.lg-strip-media { flex: 1.85 1 0; }
+.lg-strip-weather { flex: 1.05 1 0; }
+.lg-strip-bat { flex: 0 0 78px; padding: 8px; }
+
+/* LED Dot-Matrix Clock */
+.lg-led-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 76px;
+}
+.lg-led-svg {
+  width: 100%;
+  max-width: 170px;
+  height: auto;
+  display: block;
+}
+.lg-dot-on {
+  fill: var(--fg, #ffffff);
+}
+.lg-dot-off {
+  fill: var(--fg, #ffffff);
+  opacity: 0.14;
+}
+
+/* Media Strip */
+.lg-media {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.lg-media-art-wrap {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, rgba(251, 146, 60, 0.72), rgba(236, 72, 153, 0.72));
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lg-media-art {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lg-media-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.lg-media-eq {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  background: rgba(8, 10, 18, 0.65);
+}
+.lg-media-eq i {
+  width: 2px;
+  height: 4px;
+  border-radius: 2px;
+  background: #ffffff;
+  transition: height 180ms ease;
+}
+.lg-media-eq.is-playing i:nth-child(1) { height: 7px; }
+.lg-media-eq.is-playing i:nth-child(2) { height: 10px; }
+.lg-media-eq.is-playing i:nth-child(3) { height: 5px; }
+
+.lg-media-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.lg-media-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lg-media-meta {
+  flex: 1;
+  min-width: 0;
+}
+.lg-media-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lg-media-artist {
+  font-size: 11px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lg-media-ctrls {
+  display: grid;
+  grid-template-columns: repeat(2, 24px);
+  gap: 4px;
+  flex-shrink: 0;
+}
+.lg-ctrl-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.10);
+  color: var(--fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 140ms ease, transform 120ms ease;
+}
+.lg-ctrl-btn svg {
+  width: 12px;
+  height: 12px;
+}
+.lg-ctrl-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+}
+.lg-ctrl-btn.is-on {
+  background: rgba(var(--accent-rgb), 0.34);
+  border-color: rgba(var(--accent-rgb), 0.7);
+}
+.lg-ctrl-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+html[data-theme-mode="light"] .lg-ctrl-btn {
+  background: rgba(15, 23, 42, 0.08);
+  border-color: rgba(15, 23, 42, 0.14);
+}
+.lg-media-prog {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lg-media-time {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+.lg-prog-track {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+  cursor: pointer;
+  position: relative;
+}
+html[data-theme-mode="light"] .lg-prog-track {
+  background: rgba(15, 23, 42, 0.14);
+}
+.lg-prog-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--fg, #ffffff);
+}
+
+/* Weather Mini */
+.lg-wmini-card {
+  width: 100%;
+}
+.lg-wmini {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  position: relative;
+}
+.lg-wmini-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.lg-wmini-period {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.lg-wmini-temp {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--fg);
+}
+.lg-wmini-cond {
+  font-size: 11px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lg-wmini-horizon {
+  height: 26px;
+  margin-top: 2px;
+}
+.lg-wmini-horizon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.lg-rain-drop {
+  stroke: #60a5fa;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  opacity: 0.8;
+}
+
+/* Ring (Battery & Water) */
+.lg-batring,
+.lg-water {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  position: relative;
+}
+.lg-mini-hdr {
+  width: 100%;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  text-align: left;
+}
+.lg-ring-box {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lg-batring:not(.is-standalone) .lg-ring-box {
+  width: 58px;
+  height: 58px;
+}
+.lg-ring-svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.lg-ring-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 5.5;
+}
+html[data-theme-mode="light"] .lg-ring-track {
+  stroke: rgba(15, 23, 42, 0.12);
+}
+.lg-ring-arc {
+  fill: none;
+  stroke: #22c55e;
+  stroke-width: 5.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 220ms ease;
+}
+.lg-batring.is-mid .lg-ring-arc { stroke: #f59e0b; }
+.lg-batring.is-low .lg-ring-arc { stroke: #ef4444; }
+.lg-ring-arc.is-water { stroke: #38bdf8; }
+
+.lg-ring-val {
+  position: absolute;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--fg);
+}
+.lg-ring-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+.lg-ring-sub svg,
+.lg-bat-chg-dot svg {
+  width: 11px;
+  height: 11px;
+  color: #fbbf24;
+}
+.lg-bat-chg-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+}
+
+/* Water Ring */
+.lg-water-center {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.1;
+}
+.lg-water-drop svg {
+  width: 11px;
+  height: 11px;
+  color: #38bdf8;
+}
+.lg-water-val {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--fg);
+}
+.lg-water-goal {
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+.lg-water-acts {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+}
+.lg-water-btn {
+  flex: 1;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.lg-water-btn:hover {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: rgba(56, 189, 248, 0.56);
+}
+.lg-water-undo {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--fg-muted);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ── Weather Hero (Image 2 Top-Left) ───────────────────────── */
+.widget-card[data-wtype="weather_hero"] .wc-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.lg-whero {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 270px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(226, 236, 248, 0.34) 0%, rgba(255, 255, 255, 0.16) 62%, rgba(255, 255, 255, 0.28) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+}
+html[data-theme-mode="light"] .lg-whero {
+  background: linear-gradient(180deg, rgba(225, 234, 248, 0.92), rgba(255, 255, 255, 0.95));
+  border-color: rgba(15, 23, 42, 0.12);
+}
+.lg-wh-sky {
+  padding: 12px 14px 6px;
+  position: relative;
+  flex: 1;
+  min-height: 112px;
+}
+.lg-wh-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.lg-wh-period {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--fg);
+}
+.lg-wh-cond {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  margin-top: 2px;
+}
+.lg-wh-temp {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--fg);
+}
+.lg-wh-orb {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  margin: 8px auto -24px;
+  background: radial-gradient(circle at 35% 32%, #93c5fd, #2563eb 72%, #1d4ed8);
+  box-shadow: 0 0 26px rgba(59, 130, 246, 0.45);
+}
+.lg-whero.is-night .lg-wh-orb {
+  background: radial-gradient(circle at 35% 32%, #e0e7ff, #6366f1 75%, #312e81);
+}
+.lg-wh-ground {
+  position: relative;
+  background: rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(12px);
+  padding: 12px 14px;
+  border-radius: 18px 18px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lg-wh-city-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.lg-wh-city {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lg-wh-range {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+.lg-wh-hours {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  text-align: center;
+}
+.lg-wh-hour {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lg-wh-hlbl {
+  font-size: 10px;
+  color: var(--fg-muted);
+}
+.lg-wh-htemp {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--fg);
+}
+.lg-wh-empty {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+/* ── Prayer Times (Image 2 Top-Center) ─────────────────────── */
+.lg-prayer {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: 10px;
+  background: linear-gradient(145deg, rgba(16, 185, 129, 0.18), rgba(255, 255, 255, 0.08));
+  border: 1px solid rgba(16, 185, 129, 0.26);
+  border-radius: 18px;
+  padding: 11px 12px;
+}
+.lg-prayer-left {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+.lg-prayer-hdr {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #34d399;
+}
+html[data-theme-mode="light"] .lg-prayer-hdr { color: #059669; }
+.lg-prayer-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--fg);
+}
+.lg-prayer-time {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.08;
+  color: #34d399;
+}
+html[data-theme-mode="light"] .lg-prayer-time { color: #047857; }
+.lg-prayer-city {
+  font-size: 10.5px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lg-prayer-cd {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+.lg-prayer-cd svg {
+  width: 11px;
+  height: 11px;
+}
+.lg-prayer-right {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.lg-prayer-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  padding: 3px 8px;
+  border-radius: 9px;
+  color: var(--fg-muted);
+}
+.lg-prayer-row b {
+  font-weight: 700;
+  color: var(--fg);
+}
+.lg-prayer-row.is-active {
+  background: rgba(16, 185, 129, 0.24);
+  color: var(--fg);
+}
+
+/* ── Tasks Today (Image 2 Top-Right) ───────────────────────── */
+.lg-tasks {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 118px;
+}
+.lg-tasks-hdr {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: #fbbf24;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+}
+.lg-tasks-badge {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(245, 158, 11, 0.24);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.lg-tasks-title { flex: 1; }
+.lg-tasks-arrow svg { width: 13px; height: 13px; opacity: 0.7; }
+.lg-tasks-big {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.lg-tasks-big b {
+  font-size: 28px;
+  line-height: 1.02;
+  color: var(--fg);
+}
+.lg-tasks-big span {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.lg-tasks-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lg-task-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  background: transparent;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+}
+.lg-task-dot.is-done {
+  background: #f59e0b;
+  border-color: #f59e0b;
+}
+.lg-tasks-add-link {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0;
+  cursor: pointer;
+}
+
+/* ── Notes Glass (Image 2 Middle-Right) ────────────────────── */
+.lg-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lg-notes-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.lg-notes-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--fg-muted);
+}
+.lg-dot-accent {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #eab308;
+  display: inline-block;
+}
+.lg-save-state {
+  font-size: 10px;
+  color: var(--fg-muted);
+}
+.lg-save-retry {
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.lg-note-input {
+  width: 100%;
+  height: 76px;
+  resize: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 6px 8px;
+  outline: none;
+}
+.lg-note-input:focus {
+  border-color: rgba(var(--accent-rgb), 0.55);
+}
+html[data-theme-mode="light"] .lg-note-input {
+  background: rgba(15, 23, 42, 0.05);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+/* ── Vinyl Media (Image 2 Center) ──────────────────────────── */
+@keyframes lg-vinyl-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.lg-vinyl {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.lg-vinyl-disc {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: radial-gradient(circle, #1e2028 0%, #0d0e14 68%, #050609 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  animation: lg-vinyl-spin 11s linear infinite;
+  animation-play-state: paused;
+}
+.lg-vinyl-disc.is-spinning {
+  animation-play-state: running;
+}
+.desktop-paused .lg-vinyl-disc,
+.is-desktop-paused .lg-vinyl-disc,
+.reduce-fx .lg-vinyl-disc {
+  animation-play-state: paused !important;
+}
+.lg-vinyl-grooves {
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 4px);
+}
+.lg-vinyl-label {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: linear-gradient(135deg, #f97316, #ec4899);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 1;
+}
+.lg-vinyl-label img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lg-vinyl-hole {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #0b0c10;
+  z-index: 2;
+}
+.lg-vinyl-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.lg-vinyl-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lg-vinyl-artist {
+  font-size: 11px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lg-vinyl-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--fg-muted);
+  margin-top: 3px;
+}
+.lg-vinyl-ctrls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+/* ── Hybrid Clock (Image 2 Bottom-Left) ────────────────────── */
+.lg-hybrid {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.lg-hybrid-dial {
+  width: 82px;
+  height: 82px;
+  flex-shrink: 0;
+}
+.lg-analog-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.lg-clk-face {
+  fill: rgba(255, 255, 255, 0.05);
+  stroke: rgba(255, 255, 255, 0.16);
+  stroke-width: 1.5;
+}
+.lg-clk-num {
+  fill: var(--fg);
+  font-size: 7.5px;
+  font-weight: 600;
+}
+.lg-clk-hand-h { stroke: var(--fg); stroke-width: 2.6; stroke-linecap: round; }
+.lg-clk-hand-m { stroke: var(--fg); stroke-width: 2; stroke-linecap: round; }
+.lg-clk-hand-s { stroke: #f59e0b; stroke-width: 1.3; stroke-linecap: round; }
+.lg-clk-pin { fill: #f59e0b; }
+
+.lg-hybrid-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.lg-hybrid-date {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+.lg-hybrid-time {
+  font-size: 27px;
+  font-weight: 800;
+  line-height: 1.05;
+  color: var(--fg);
+}
+.lg-hybrid-bat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--fg-muted);
+  margin-top: 2px;
+}
+.lg-hbat-pill {
+  width: 24px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1.4px solid rgba(34, 197, 94, 0.85);
+  padding: 1px;
+  display: inline-flex;
+}
+.lg-hbat-pill i {
+  display: block;
+  height: 100%;
+  border-radius: 1px;
+  background: #22c55e;
+}
+
+/* ── Day Card (Image 2 Bottom-Center) ──────────────────────── */
+.lg-daycard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 92px;
+  gap: 2px;
+}
+.lg-daycard-top {
+  display: flex;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.lg-daycard-wd { color: #ef4444; }
+.lg-daycard-mon { color: var(--fg); }
+.lg-daycard-num {
+  font-size: 46px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--fg);
+}
+
+/* ── Calendar + Agenda (Image 4 Top-Left) ──────────────────── */
+.lg-calag {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 12px;
+  align-items: stretch;
+}
+.lg-calag-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lg-calag-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.lg-calag-mon {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #ef4444;
+  letter-spacing: 0.04em;
+}
+.lg-calag-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+.lg-calag-nbtn,
+.lg-calag-add {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--fg);
+  cursor: pointer;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.lg-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  text-align: center;
+}
+.lg-cal-wd {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--fg-muted);
+  padding-bottom: 2px;
+}
+.lg-cal-cell {
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 10px;
+  height: 19px;
+  border-radius: 999px;
+  cursor: pointer;
+  padding: 0;
+  position: relative;
+}
+.lg-cal-cell.is-today {
+  border: 1px solid #ef4444;
+}
+.lg-cal-cell.is-sel {
+  background: #ef4444;
+  color: #ffffff;
+  font-weight: 700;
+}
+.lg-cal-cell.has-ev:not(.is-sel)::after {
+  content: "";
+  position: absolute;
+  bottom: 1px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.lg-calag-right {
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  padding-left: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+html[data-theme-mode="light"] .lg-calag-right {
+  border-left-color: rgba(15, 23, 42, 0.12);
+}
+.lg-calag-rhdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--fg-muted);
+}
+.lg-calag-day {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--fg);
+}
+.lg-calag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lg-ag-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--fg);
+  border-radius: 8px;
+  padding: 4px 7px;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.lg-ag-time {
+  font-size: 10px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.lg-ag-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Minimal Clock (Image 4 Center) ────────────────────────── */
+.lg-minclock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 4px 8px;
+}
+.lg-minclock-date {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+  opacity: 0.92;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+.lg-minclock-time {
+  font-size: 62px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--fg);
+  text-shadow: 0 6px 22px rgba(0, 0, 0, 0.48);
+}
+html[data-theme-mode="light"] .widget-card.style-frameless[data-wtype="minimal_clock"]:not(.has-custom-colors) .lg-minclock-date,
+html[data-theme-mode="light"] .widget-card.style-frameless[data-wtype="minimal_clock"]:not(.has-custom-colors) .lg-minclock-time {
+  color: #0f172a;
+  text-shadow: 0 2px 14px rgba(255, 255, 255, 0.72);
+}
+
+/* ── Memo Checklist (Image 4 Top-Right) ────────────────────── */
+.lg-memo {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.lg-memo-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.lg-memo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.lg-memo-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--fg);
+}
+.lg-memo-row.is-done .lg-memo-txt {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+.lg-memo-chk {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.4px solid rgba(255, 255, 255, 0.34);
+  background: transparent;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.lg-memo-row.is-done .lg-memo-chk {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.lg-memo-txt {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lg-memo-del {
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 13px;
+}
+.lg-memo-form {
+  display: flex;
+  gap: 6px;
+}
+.lg-check-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--fg);
+  font-size: 11px;
+  padding: 4px 8px;
+  outline: none;
+}
+.lg-check-add-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+/* ── Gallery Miniature Previews ────────────────────────────── */
+.dwg-item-preview {
+  flex-shrink: 0;
+  width: 44px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(142deg, rgba(255, 255, 255, 0.18), rgba(20, 24, 36, 0.72));
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.lg-pv { display: flex; align-items: center; justify-content: center; gap: 3px; width: 100%; height: 100%; padding: 4px; }
+.lg-pv-strip i { flex: 1; height: 14px; border-radius: 4px; background: rgba(255, 255, 255, 0.25); }
+.lg-pv-led { font-size: 9px; font-weight: 800; letter-spacing: 0.06em; color: #f8fafc; }
+.lg-pv-disc i { width: 14px; height: 14px; border-radius: 50%; border: 3px solid #0f172a; background: #fb923c; }
+.lg-pv-disc span { width: 14px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.45); }
+.lg-pv-w i { width: 10px; height: 10px; border-radius: 50%; background: #38bdf8; }
+.lg-pv-w span { font-size: 9px; font-weight: 700; color: #f8fafc; }
+.lg-pv-rows { flex-direction: column; }
+.lg-pv-rows i { width: 26px; height: 3px; border-radius: 2px; background: rgba(52, 211, 153, 0.55); }
+.lg-pv-ring i { width: 16px; height: 16px; border-radius: 50%; border: 2.5px solid #22c55e; }
+.lg-pv-split i { width: 14px; height: 18px; border-radius: 4px; background: rgba(255, 255, 255, 0.22); }
+.lg-pv-split span { width: 14px; height: 18px; border-radius: 4px; background: rgba(56, 189, 248, 0.25); }
+.lg-notes-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.lg-tasks-sync-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--fg-muted);
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.lg-tasks-sync-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--fg);
+}
+.lg-tasks-sync-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.45);
+  display: inline-block;
+  flex-shrink: 0;
+}
+.lg-tasks-sync-btn.is-connected {
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.14);
+  color: #a7f3d0;
+}
+.lg-tasks-sync-btn.is-connected .lg-tasks-sync-dot {
+  background: #34d399;
+}
+.lg-memo-txt-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+}
+.lg-memo-txt-btn:hover .lg-memo-txt-span {
+  text-decoration: underline;
+}
+.lg-memo-txt-span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lg-memo-row.is-done .lg-memo-txt-span {
+  text-decoration: line-through;
+}
+.lg-memo-due {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--fg-muted);
+}
+.dwe-tasks-link-info {
+  margin-top: 6px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.86);
+}
+.dwe-tasks-link-info[hidden] {
+  display: none;
+}
+.dwe-tasks-link-note {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.62);
+}
+.dwe-tasks-link-btn {
+  align-self: flex-start;
+  padding: 4px 10px;
+  font-size: 11px;
+}
+.lg-pv-card i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.lg-pv-card span { width: 18px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.35); }

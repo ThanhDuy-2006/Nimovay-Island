@@ -1,0 +1,79 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Root runtime dumps & local binaries
+Island*.exe
+Island*.zip
+settings.txt
+todo.txt
+water.txt
+shelf.txt
+clipboard.txt
+ai_history.txt
+focus.txt
+notifications.txt
+weather.txt
+dock_pins.txt
+cc_layout.txt
+desktop_widgets.txt
+quick_actions.txt
+google_tasks.txt
+google_calendar.txt
+calendar_state.txt
+google_client_secret.dat
+gtasks_deleted.txt
+calendar_store.json
+calendar_events.txt
+music_account.dat
+music_library.json
+nimovay.portable
+dist-public/
+*.bak
+*.old
+
+# Local workspace governance & agent tracking (kept locally only)
+.agent/
+AGENTS.md
+PROJECT.md
+TASKS.md
+STATUS.md
+HANDOFF.md
+
+# Local environment & OAuth credential files
+.env
+.env.local
+client_secret*.json
+
+# Generated native taskbar resources
+src-tauri/resources/
+
+# Internal coordination, build notes & python caches
+coordination/
+design-system/
+__pycache__/
+*.pyc
+MUSIC_INTEGRATION.txt
+tmp/
+graphify-out/

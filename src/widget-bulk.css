@@ -1,0 +1,10 @@
+.dwg-bulk { display:grid; gap:12px; padding:16px; margin:14px 0; border:1px solid var(--glass-border); border-radius:18px; background:var(--card-bg); }
+.dwg-bulk-heading,.dwg-bulk-field,.dwg-bulk-actions { display:flex; gap:10px; align-items:center; justify-content:space-between; }
+.dwg-bulk-heading { flex-wrap:wrap; font-size:12px; }
+.dwg-bulk-heading span { color:var(--fg-muted); }
+.dwg-bulk-field { font-size:12px; }
+.dwg-bulk-field input[type=color] { width:48px; height:34px; border:1px solid var(--glass-border); border-radius:8px; background:transparent; cursor:pointer; }
+.dwg-bulk-field .dwe-select { width:150px; }
+.dwg-bulk-field span { display:flex; gap:6px; align-items:center; }
+.dwg-bulk-check { flex:none; width:18px; height:18px; accent-color:var(--accent); cursor:pointer; }
+.dwg-active-row.is-bulk-selected { border-color:var(--accent); background:rgba(var(--accent-rgb),.1); }

@@ -1,0 +1,112 @@
+[package]
+name = "island"
+version = "1.0.3"
+description = "Nimovay cho Windows"
+authors = ["Nimovay"]
+edition = "2024"
+license = "GPL-3.0-only"
+
+[lib]
+name = "island_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "process"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json", "gzip"] }
+futures-util = "0.3"
+url = "2.5.9"
+urlencoding = "2"
+roxmltree = "0.21"
+base64 = "0.22"
+regex = { version = "1", default-features = false, features = ["std"] }
+unicode-normalization = "0.1"
+rodio = { version = "0.22.2", default-features = false, features = ["playback", "mp3", "mp4", "vorbis", "symphonia-ogg"] }
+cpal = "0.17"
+ogg = "0.9.2"
+opus-decoder = "0.1"
+directories = "6"
+crossbeam-channel = "0.5"
+webbrowser = "1"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory"] }
+sha2 = "0.10"
+ed25519-dalek = { version = "2", default-features = false, features = ["fast"] }
+
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-opener = "2"
+tao = "0.37"
+wry = "0.57"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+webview2-com = "0.39.1"
+winreg = "0.56"
+windows = { version = "0.62.2", features = [
+    "ApplicationModel_Appointments",
+    "Data_Pdf",
+    "Devices_Bluetooth",
+    "Devices_Enumeration",
+    "Devices_Radios",
+    "Foundation",
+    "Foundation_Collections",
+    "Media",
+    "Media_Control",
+    "Media_MediaProperties",
+    "Media_Transcoding",
+    "Networking_Connectivity",
+    "Storage",
+    "Storage_Streams",
+    "Win32_Devices_Display",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_System_Wmi",
+    "Win32_UI_Accessibility",
+    "Win32_UI_ColorSystem",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.62.2"
+windows-future = "0.3.2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
+panic = "unwind"

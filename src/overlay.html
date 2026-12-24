@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme-mode="dark" data-accent="auto">
+<head>
+  <link rel="icon" type="image/png" href="assets/island-logo.png" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nimovay Overlay</title>
+  <link rel="stylesheet" href="theme-tokens.css" />
+  <link rel="stylesheet" href="overlay.css" />
+<link rel="stylesheet" href="unified-ui.css" />
+</head>
+<body data-ui="overlay">
+  <div class="ov-backdrop" id="ovBackdrop">
+    <!-- 1. QUICK PANEL (CONTROL CENTER · LIQUID GLASS) -->
+    <section class="ov-panel liquid-glass-surface qp-cc-panel anim-pop" id="viewQuickPanel" hidden aria-label="Trung tâm điều khiển">
+      <header class="qp-hdr">
+        <div class="qp-hdr-left">
+          <span class="qp-brand-mark" aria-hidden="true"><img src="assets/island-logo.png" alt=""></span>
+          <span class="qp-brand">Trung tâm điều khiển</span>
+          <span class="qp-clock tabular" id="qpClock">00:00</span>
+        </div>
+        <div class="qp-hdr-acts">
+          <button type="button" class="ov-icon-btn" id="btnQpEdit" title="Chỉnh sửa điều khiển" aria-label="Chỉnh sửa điều khiển">
+            <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9"/>
+              <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" fill="currentColor" fill-opacity="0.14"/>
+            </svg>
+          </button>
+          <button type="button" class="ov-icon-btn" id="btnQpSettings" title="Mở Cài đặt" aria-label="Mở Cài đặt">
+            <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" fill="currentColor" fill-opacity="0.14"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.05 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+            </svg>
+          </button>
+          <button type="button" class="ov-icon-btn" id="btnQpClose" title="Đóng (Esc)" aria-label="Đóng">
+            <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="qp-edit-bar" id="qpEditBar" hidden>
+        <span class="qp-edit-msg">Sắp xếp, bỏ bớt hoặc thêm điều khiển bên dưới</span>
+        <div class="qp-edit-acts">
+          <button type="button" class="ov-chip-btn" id="btnQpResetLayout">Khôi phục</button>
+          <button type="button" class="ov-chip-btn active" id="btnQpEditDone">Xong</button>
+        </div>
+      </div>
+
+      <!-- Khối đầu: Trình phát nhạc bên trái + Wi-Fi & Yên lặng bên phải (Ảnh 3) -->
+      <div class="qp-top-bento" id="qpTopBento">
+        <div class="qp-media-card lg-cc-card" id="qpMediaCard">
+          <div class="qp-media-head">
+            <div class="qp-media-art-box">
+              <div class="qp-media-art" id="qpMediaArt" aria-hidden="true">
+                <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 18V5l12-2v13"/>
+                  <circle cx="6" cy="18" r="3" fill="currentColor" fill-opacity="0.16"/>
+                  <circle cx="18" cy="16" r="3" fill="currentColor" fill-opacity="0.16"/>
+                </svg>
+              </div>
+              <span class="qp-media-eq" id="qpMediaEq" aria-hidden="true"><i></i><i></i><i></i></span>
+            </div>
+          </div>
+          <div class="qp-media-meta">
+            <div class="qp-media-title" id="qpMediaTitle">Chưa phát nhạc</div>
+            <div class="qp-media-artist" id="qpMediaArtist">Chưa có nguồn phát</div>
+          </div>
+          <div class="qp-media-ctrls">
+            <button type="button" class="ov-icon-btn qp-round-btn" id="btnQpMediaPrev" title="Bài trước" aria-label="Bài trước">
+              <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="19 20 9 12 19 4 19 20" fill="currentColor" fill-opacity="0.16"/>
+                <line x1="5" y1="19" x2="5" y2="5"/>
+              </svg>
+            </button>
+            <button type="button" class="ov-icon-btn qp-round-btn play" id="btnQpMediaPlay" title="Phát / Tạm dừng" aria-label="Phát hoặc tạm dừng">
+              <svg class="ov-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <polygon points="7 4 19 12 7 20 7 4"/>
+              </svg>
+            </button>
+            <button type="button" class="ov-icon-btn qp-round-btn" id="btnQpMediaNext" title="Bài tiếp" aria-label="Bài tiếp">
+              <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="5 4 15 12 5 20 5 4" fill="currentColor" fill-opacity="0.16"/>
+                <line x1="19" y1="5" x2="19" y2="19"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="qp-hero-stack">
+          <button type="button" class="qp-hero-pill lg-cc-card" id="qpWifiHero" title="Mở danh sách Wi-Fi">
+            <span class="qp-hero-circle" id="qpWifiBadge">
+              <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+                <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
+                <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+                <circle cx="12" cy="19.5" r="1.25" fill="currentColor" stroke="none"/>
+              </svg>
+            </span>
+            <span class="qp-tile-txt">
+              <span class="qp-tile-lbl">Wi-Fi</span>
+              <span class="qp-tile-sub" id="qpWifiSub">Đang kiểm tra…</span>
+            </span>
+          </button>
+
+          <button type="button" class="qp-hero-pill lg-cc-card" id="qpQuietHero" title="Chế độ Yên lặng của Nimovay (tách biệt Focus Assist Windows)">
+            <span class="qp-hero-circle" id="qpQuietBadge">
+              <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" fill="currentColor" fill-opacity="0.16"/>
+              </svg>
+            </span>
+            <span class="qp-tile-txt">
+              <span class="qp-tile-lbl">Yên lặng</span>
+              <span class="qp-tile-sub" id="qpQuietSub">Tắt · Nimovay</span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Khối Wi-Fi & Bluetooth Picker mở rộng -->
+      <div class="qp-picker glass-surface anim-pop" id="qpNetPicker" hidden>
+        <div class="qp-picker-hdr">
+          <span id="qpPickerTitle">Mạng Wi-Fi</span>
+          <div class="qp-picker-tools">
+            <button type="button" class="ov-chip-btn ov-chip-ico" id="btnQpPickerScan">
+              <svg class="ov-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                <path d="M21 3v6h-6"/>
+              </svg>
+              <span>Quét lại</span>
+            </button>
+            <button type="button" class="ov-chip-btn" id="btnQpPickerRadio">Bật/Tắt</button>
+          </div>
+        </div>
+        <div class="qp-picker-list" id="qpPickerList"></div>
+      </div>
+
+      <!-- Lưới nút tròn chính (8 ô mặc định = 2 hàng × 4) -->
+      <div class="qp-tiles-grid" id="qpTilesGrid"></div>
+
+      <!-- Thanh chỉnh Độ sáng & Âm lượng lớn -->
+      <div class="qp-sliders">
+        <div class="qp-slider-card lg-cc-card">
+          <div class="qp-sl-top">
+            <span class="qp-sl-label">Màn hình</span>
+            <span class="qp-sl-badge" id="qpBrightMode">WMI</span>
+            <b class="tabular" id="qpBrightVal">100%</b>
+          </div>
+          <div class="qp-sl-row">
+            <span class="qp-sl-end-ico" aria-hidden="true">
+              <svg class="ov-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3.5"/>
+                <path d="M12 4v1.5M12 18.5V20M4 12h1.5M18.5 12H20M6.3 6.3l1 1M16.7 16.7l1 1M6.3 17.7l1-1M16.7 7.3l1-1"/>
+              </svg>
+            </span>
+            <div class="qp-sl-wrap">
+              <span class="u017-bubble tabular" aria-hidden="true">100%</span>
+              <input type="range" class="glass-slider qp-lg-slider" id="slQpBright" min="5" max="100" value="100" style="--val: 95%" aria-label="Độ sáng màn hình" />
+            </div>
+            <span class="qp-sl-end-ico" aria-hidden="true">
+              <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4" fill="currentColor" fill-opacity="0.18"/>
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+              </svg>
+            </span>
+          </div>
+        </div>
+
+        <div class="qp-slider-card lg-cc-card">
+          <div class="qp-sl-top">
+            <span class="qp-sl-label">Âm thanh</span>
+            <button type="button" class="qp-sl-dev" id="qpAudioDevName" title="Bấm để chọn thiết bị âm thanh">Loa mặc định</button>
+            <button type="button" class="ov-chip-btn qp-mixer-btn" id="btnQpMixer" title="Âm lượng từng ứng dụng">Mixer</button>
+            <b class="tabular" id="qpVolVal">50%</b>
+          </div>
+          <div class="qp-sl-row">
+            <span class="qp-sl-end-ico" aria-hidden="true">
+              <svg class="ov-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.16"/>
+              </svg>
+            </span>
+            <div class="qp-sl-wrap">
+              <span class="u017-bubble tabular" aria-hidden="true">50%</span>
+              <input type="range" class="glass-slider qp-lg-slider" id="slQpVol" min="0" max="100" value="50" style="--val: 50%" aria-label="Âm lượng hệ thống" />
+            </div>
+            <span class="qp-sl-end-ico" aria-hidden="true">
+              <svg class="ov-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.16"/>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/>
+              </svg>
+            </span>
+            <button type="button" class="qp-mute-btn qp-round-btn" id="btnQpMute" title="Tắt / Bật tiếng" aria-label="Tắt hoặc bật tiếng">
+              <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.16"/>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/>
+              </svg>
+            </button>
+          </div>
+          <div class="qp-audio-outputs" id="qpAudioOutputs" hidden></div>
+          <div class="qp-mixer-list" id="qpMixerList" hidden></div>
+        </div>
+      </div>
+
+      <!-- Lưới nút tròn phụ dưới thanh trượt (hàng 3+ mặc định 4 nút) -->
+      <div class="qp-secondary-grid" id="qpSecondaryGrid"></div>
+
+      <!-- Khay thêm điều khiển bị ẩn (chỉ hiện khi Chỉnh sửa) -->
+      <div class="qp-catalog-tray" id="qpCatalogTray" hidden></div>
+
+      <!-- Nút Chỉnh sửa điều khiển ở đáy -->
+      <div class="qp-footer-edit">
+        <button type="button" class="qp-edit-pill" id="btnQpEditControls">Chỉnh sửa điều khiển…</button>
+      </div>
+    </section>
+
+    <!-- 2. QUICK SEARCH (SPOTLIGHT) -->
+    <section class="ov-search glass-surface anim-pop" id="viewQuickSearch" hidden aria-label="Tìm kiếm nhanh">
+      <div class="qs-input-bar">
+        <span class="qs-search-ico" aria-hidden="true">
+          <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"/>
+            <path d="m21 21-4.35-4.35"/>
+          </svg>
+        </span>
+        <input type="text" id="qsInput" placeholder="Tìm ứng dụng, tệp, hành động, clipboard hoặc phép tính (= 2+2*8)..." autocomplete="off" />
+        <button type="button" class="ov-icon-btn" id="btnQsClear" hidden title="Xóa từ khóa" aria-label="Xóa từ khóa">
+          <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Z" fill="currentColor" fill-opacity="0.14"/>
+            <line x1="18" y1="9" x2="12" y2="15"/>
+            <line x1="12" y1="9" x2="18" y2="15"/>
+          </svg>
+        </button>
+        <button type="button" class="qs-kbd" id="btnQsEsc" title="Đóng tìm kiếm (Esc)">ESC</button>
+        <button type="button" class="ov-icon-btn" id="btnQsClose" title="Đóng tìm kiếm (Esc)" aria-label="Đóng tìm kiếm">
+          <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="qs-tabs" id="qsTabs">
+        <button type="button" class="qs-tab active" data-tab="apps">Ứng dụng <kbd>Ctrl+1</kbd></button>
+        <button type="button" class="qs-tab" data-tab="files">Tệp &amp; Gần đây <kbd>Ctrl+2</kbd></button>
+        <button type="button" class="qs-tab" data-tab="actions">Hành động &amp; Tính <kbd>Ctrl+3</kbd></button>
+        <button type="button" class="qs-tab" data-tab="clipboard">Clipboard <kbd>Ctrl+4</kbd></button>
+        <button type="button" class="qs-tab" data-tab="todos">Việc làm <kbd>Ctrl+5</kbd></button>
+      </div>
+
+      <!-- Máy tính nhanh trực tiếp -->
+      <div class="qs-math-banner" id="qsMathBanner" hidden title="Nhấn Enter hoặc bấm để sao chép kết quả">
+        <span class="qs-math-expr" id="qsMathExpr"></span>
+        <span class="qs-math-res" id="qsMathRes">= 0</span>
+        <span class="qs-math-hint">Bấm để chép</span>
+      </div>
+
+      <!-- Lọc tệp (hiện ở tab Files) -->
+      <div class="qs-file-filters" id="qsFileFilters" hidden>
+        <button type="button" class="ov-chip-btn active" data-filter="all">Tất cả</button>
+        <button type="button" class="ov-chip-btn" data-filter="images">Hình ảnh</button>
+        <button type="button" class="ov-chip-btn" data-filter="docs">Tài liệu</button>
+        <button type="button" class="ov-chip-btn" data-filter="folders">Thư mục</button>
+      </div>
+
+      <div class="qs-results" id="qsResults"></div>
+
+      <!-- Hộp QR inline trong Clipboard tab -->
+      <div class="qs-qr-modal glass-surface anim-pop" id="qsQrModal" hidden>
+        <div class="qs-qr-svg" id="qsQrSvg"></div>
+        <div class="qs-qr-info">
+          <div class="qs-qr-text" id="qsQrText"></div>
+          <button type="button" class="ov-chip-btn" id="btnQsQrClose">Đóng QR</button>
+        </div>
+      </div>
+
+      <footer class="qs-foot">
+        <span>↑↓ Di chuyển · Enter Mở/Chép · Ctrl+1..5 Đổi tab</span>
+        <span id="qsCount">0 mục</span>
+      </footer>
+    </section>
+
+    <!-- 3. APP GRID (LAUNCHPAD FULLSCREEN) -->
+    <section class="ov-full anim-pop" id="viewAppGrid" hidden aria-label="Lưới ứng dụng">
+      <div class="ov-full-inner">
+        <header class="ag-hdr">
+          <h2>Ứng dụng đã cài đặt</h2>
+          <div class="ag-search-wrap glass-surface">
+            <span class="qs-search-ico" aria-hidden="true">
+              <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="7"/>
+                <path d="m21 21-4.35-4.35"/>
+              </svg>
+            </span>
+            <input type="text" id="agSearch" placeholder="Tìm ứng dụng..." autocomplete="off" />
+          </div>
+          <button type="button" class="ov-icon-btn" id="btnAgClose" title="Đóng (Esc)" aria-label="Đóng">
+            <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </header>
+        <div class="ag-cats" id="agCats"></div>
+        <div class="ag-grid" id="agGrid"></div>
+      </div>
+    </section>
+
+    <!-- 4. OVERVIEW (MISSION CONTROL + VIRTUAL DESKTOPS) -->
+    <section class="ov-full anim-pop" id="viewOverview" hidden aria-label="Tổng quan cửa sổ">
+      <div class="ov-full-inner">
+        <header class="ovw-hdr">
+          <div class="ovw-desk-bar" id="ovwDeskBar"></div>
+          <div class="ovw-desk-acts">
+            <button type="button" class="ov-chip-btn" id="btnOvwDeskPrev" title="Desktop trước" aria-label="Desktop trước">
+              <svg class="ov-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <button type="button" class="ov-chip-btn" id="btnOvwDeskNext" title="Desktop sau" aria-label="Desktop sau">
+              <svg class="ov-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
+            <button type="button" class="ov-chip-btn" id="btnOvwDeskNew" title="Thêm Virtual Desktop">+ Mới</button>
+            <button type="button" class="ov-icon-btn" id="btnOvwClose" title="Đóng (Esc)" aria-label="Đóng">
+              <svg class="ov-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12"/>
+              </svg>
+            </button>
+          </div>
+        </header>
+        <div class="ovw-grid" id="ovwGrid"></div>
+      </div>
+    </section>
+  </div>
+  <div class="ov-toast" id="ovToast" hidden></div>
+  <script src="overlay.js"></script>
+<script src="ui-preferences.js"></script>
+</body>
+</html>

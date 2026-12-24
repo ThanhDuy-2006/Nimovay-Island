@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "emitters",
+  "description": "Event emission capability scoped strictly to trusted control/coordinator windows",
+  "windows": [
+    "main",
+    "notch_*",
+    "settings",
+    "overlay_full",
+    "desktop_widgets",
+    "desktop_widgets_*"
+  ],
+  "permissions": [
+    "core:event:allow-emit",
+    "core:event:allow-emit-to"
+  ]
+}

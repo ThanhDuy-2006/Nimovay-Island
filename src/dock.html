@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme-mode="dark" data-accent="auto">
+<head>
+  <link rel="icon" type="image/png" href="assets/island-logo.png" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nimovay Deck</title>
+  <link rel="stylesheet" href="theme-tokens.css" />
+  <link rel="stylesheet" href="dock.css" />
+<link rel="stylesheet" href="unified-ui.css" />
+</head>
+<body data-ui="dock">
+  <div class="dock-stage">
+    <!-- Popover Xem trước cửa sổ -->
+    <div class="dock-popover glass-surface anim-pop" id="dockPreviewPop" hidden>
+      <div class="dp-hdr">
+        <span class="dp-title" id="dpTitle">Cửa sổ</span>
+        <div class="dp-acts">
+          <button type="button" class="dp-btn" id="btnDpMin" title="Thu nhỏ">
+            <svg class="dk-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+          </button>
+          <button type="button" class="dp-btn danger" id="btnDpClose" title="Đóng cửa sổ">
+            <svg class="dk-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="dp-thumb" id="dpThumb">Đang tải...</div>
+    </div>
+
+    <!-- Popover Downloads Stack -->
+    <div class="dock-downloads glass-surface anim-pop" id="dockDownloadsPop" hidden>
+      <div class="ddl-hdr">
+        <span class="ddl-hdr-title">
+          <svg class="dk-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="15" width="16" height="6" rx="2" fill="currentColor" fill-opacity="0.14" stroke="none"/><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 16v2.5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V16"/></svg>
+          <span>Tải xuống gần đây</span>
+        </span>
+        <button type="button" class="dp-btn" id="btnDdlFolder" title="Mở thư mục Downloads">
+          <svg class="dk-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4.2l2 2.2H19a2 2 0 0 1 2 2v8.8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" fill="currentColor" fill-opacity="0.14"/></svg>
+        </button>
+      </div>
+      <div class="ddl-list" id="ddlList"></div>
+    </div>
+
+    <!-- Menu chuột phải -->
+    <div class="dock-ctx glass-surface anim-pop" id="dockCtxMenu" hidden></div>
+
+    <!-- Thanh Dock trung tâm (Liquid Glass · Nimovay) -->
+    <nav class="dock-bar glass-surface liquid-glass-surface" id="dockBar" aria-label="Thanh ứng dụng nổi Nimovay">
+      <button type="button" class="dock-item dock-launcher" id="btnDockGrid" data-tip="Lưới ứng dụng (App Grid)">
+        <span class="dock-ico-box grid-ico">
+          <svg class="dk-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.6" fill="currentColor" fill-opacity="0.9"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6" fill="currentColor" fill-opacity="0.9"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6" fill="currentColor" fill-opacity="0.9"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.6" fill="currentColor" fill-opacity="0.9"/></svg>
+        </span>
+      </button>
+      <span class="dock-sep"></span>
+      <div class="dock-group" id="dockPinnedWrap"></div>
+      <div class="dock-group" id="dockRunningWrap"></div>
+      <div class="dock-group" id="dockRecentsWrap"></div>
+      <span class="dock-sep" id="dockTailSep"></span>
+      <button type="button" class="dock-item" id="btnDockDownloads" data-tip="Thư mục Tải xuống">
+        <span class="dock-ico-box dock-dl-ico">
+          <svg class="dk-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity="0.16" stroke="none"/><path d="M12 6.5v9m0 0-3.8-3.8M12 15.5l3.8-3.8"/><path d="M7.5 18h9"/></svg>
+        </span>
+      </button>
+      <button type="button" class="dock-item" id="btnDockTrash" data-tip="Thùng rác">
+        <span class="dock-ico-box" id="dockTrashIco">
+          <svg class="dk-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5a1.5 1.5 0 0 1 1.5-1.5h2a1.5 1.5 0 0 1 1.5 1.5V7"/><path d="M6.5 7l1 12.5a2 2 0 0 0 2 1.5h5a2 2 0 0 0 2-1.5L17.5 7" fill="currentColor" fill-opacity="0.14"/><path d="M10 11v6M14 11v6"/></svg>
+        </span>
+        <span class="dock-badge" id="dockTrashBadge" hidden>0</span>
+      </button>
+      <span class="dock-sep" id="dockStatusSep"></span>
+      <div class="dock-status-cluster" id="dockStatusCluster" aria-label="Trạng thái nhanh Nimovay">
+        <div class="dock-status-pill">
+          <button type="button" class="dock-stat-btn" id="dockStatWifi" data-tip="Mạng Wi-Fi · Mở Bảng điều khiển" aria-label="Mạng Wi-Fi">
+            <svg class="dk-stat-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="19.5" r="1.25" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <button type="button" class="dock-stat-btn" id="dockStatVol" data-tip="Âm lượng · Mở Bảng điều khiển" aria-label="Âm lượng">
+            <svg class="dk-stat-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.16"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          </button>
+          <button type="button" class="dock-stat-btn" id="dockStatSearch" data-tip="Tìm kiếm nhanh Nimovay" aria-label="Tìm kiếm nhanh">
+            <svg class="dk-stat-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+          </button>
+          <button type="button" class="dock-stat-btn dock-bat-btn" id="dockStatBat" data-tip="Pin · Mở Bảng điều khiển" aria-label="Trạng thái pin">
+            <span class="dock-bat-shell" aria-hidden="true"><i class="dock-bat-fill" id="dockBatFill" style="width:100%"></i></span>
+            <span class="dock-bat-bolt" id="dockBatBolt" hidden aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 4 14 11 14 10 22 20 10 13 10 13 2"/></svg>
+            </span>
+            <span class="dock-bat-pct tabular" id="dockBatPct">--%</span>
+          </button>
+        </div>
+        <button type="button" class="dock-clock-btn" id="dockStatClock" data-tip="Mở Trung tâm điều khiển" aria-label="Giờ và ngày hiện tại">
+          <span class="dock-clock-time tabular" id="dockClockTime">00:00</span>
+          <span class="dock-clock-date tabular" id="dockClockDate">--/--/----</span>
+        </button>
+        <button type="button" class="dock-perf-btn" id="dockStatPerf" data-tip="Mức sử dụng RAM & CPU · Mở Bảng điều khiển" aria-label="Thông số CPU và RAM">
+          <span class="dock-perf-row"><span>RAM</span><b class="tabular" id="dockRamVal">--%</b></span>
+          <span class="dock-perf-row"><span>CPU</span><b class="tabular" id="dockCpuVal">--%</b></span>
+        </button>
+      </div>
+    </nav>
+  </div>
+  <script src="dock.js"></script>
+<script src="ui-preferences.js"></script>
+</body>
+</html>
